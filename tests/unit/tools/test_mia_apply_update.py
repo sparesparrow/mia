@@ -40,7 +40,11 @@ GOOD_YAML = 'version: 1\ndevice_name: "Audi A4"\nlogging:\n  level: info\n  rete
 FAKE_DEPLOY = """#!/bin/bash
 set -euo pipefail
 cat > /dev/null
+mkdir -p "$MIA_INSTALL_DIR"
 echo "$@" >> "$MIA_INSTALL_DIR/deploy.log"
+mkdir -p "$MIA_INSTALL_DIR/apps/rpi-backend/py-api" "$MIA_INSTALL_DIR/venv/bin"
+cp "$(dirname "$0")/../../apps/rpi-backend/py-api/requirements.txt" "$MIA_INSTALL_DIR/apps/rpi-backend/py-api/requirements.txt"
+touch "$MIA_INSTALL_DIR/venv/bin/python"
 cp "$(dirname "$0")/../../VERSION.txt" "$MIA_INSTALL_DIR/VERSION.txt"
 if [ -n "${DEPLOY_FAILS:-}" ]; then exit 3; fi
 """
@@ -98,6 +102,8 @@ def pi(tmp_path):
     install = tmp_path / "opt" / "mia"
     (install / "apps" / "rpi-backend" / "py-api").mkdir(parents=True)
     (install / "apps" / "rpi-backend" / "py-api" / "requirements.txt").write_bytes(REQUIREMENTS.read_bytes())
+    (install / "venv" / "bin").mkdir(parents=True)
+    (install / "venv" / "bin" / "python").touch()
     state = tmp_path / "var" / "lib" / "mia"
     state.mkdir(parents=True)
     voice = state / "voice_settings.json"
@@ -108,12 +114,17 @@ def pi(tmp_path):
     shim = bin_dir / "systemctl"
     shim.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\n')
     shim.chmod(0o755)
+    composer = tmp_path / "compose-device-config"
+    composer.write_text("#!/bin/sh\nexit 0\n")
+    composer.chmod(0o755)
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "MIA_UPDATE_DIR": str(tmp_path / "var" / "lib" / "mia" / "update"),
         "MIA_CONFIG_D": str(tmp_path / "etc" / "mia" / "config.d"),
+        "MIA_BOOTSTRAP_MARKER": str(tmp_path / "etc" / "mia" / "bootstrap-ready"),
         "MIA_INSTALL_DIR": str(install),
         "MIA_STATE_DIR": str(state),
+        "MIA_DEVICE_CONFIG_COMPOSER": str(composer),
     }
 
     class Pi:
@@ -122,6 +133,7 @@ def pi(tmp_path):
     p = Pi()
     p.env, p.install, p.voice, p.calls = env, install, voice, calls
     p.config = Path(env["MIA_CONFIG_D"]) / "50-phone.json"
+    p.bootstrap_marker = Path(env["MIA_BOOTSTRAP_MARKER"])
     p.update = Path(env["MIA_UPDATE_DIR"])
 
     def run(package: bytes = b"", *args, extra_env=None):
@@ -151,6 +163,92 @@ def test_a_good_package_is_deployed_and_the_config_written(pi):
     assert "zmq-broker.service mia-api.service" in pi.calls.read_text()
     assert (pi.update / "current" / "manifest.json").is_file()
     assert not (pi.update / "staging").exists()
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_first_install_on_a_prepared_pi_without_mia_code_installs_dependencies(pi):
+    import shutil
+
+    shutil.rmtree(pi.install)
+    pi.bootstrap_marker.parent.mkdir(parents=True)
+    pi.bootstrap_marker.write_text("MIA vehicle bootstrap image\n")
+
+    code, result = pi.run(make_package("2.3.0"))
+
+    assert code == 0 and result["ok"] is True
+    assert (pi.install / "VERSION.txt").is_file()
+    assert (pi.install / "apps" / "rpi-backend" / "py-api" / "requirements.txt").is_file()
+    assert "--skip-packages" not in (pi.install / "deploy.log").read_text()
+    assert not pi.bootstrap_marker.exists()
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_first_install_uses_prepared_dependencies_when_they_match(pi):
+    pi.bootstrap_marker.parent.mkdir(parents=True)
+    pi.bootstrap_marker.write_text("MIA vehicle bootstrap image\n")
+
+    code, result = pi.run(make_package("2.3.0"))
+
+    assert code == 0 and result["ok"] is True
+    assert "--skip-packages" in (pi.install / "deploy.log").read_text()
+    assert not pi.bootstrap_marker.exists()
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_first_install_is_refused_without_a_bootstrap_marker(pi):
+    import shutil
+
+    shutil.rmtree(pi.install)
+
+    code, result = pi.run(make_package("2.3.0"))
+
+    assert (code, result["step"]) == (1, "bootstrap")
+    assert not pi.install.exists()
+    assert not (pi.update / "current").exists()
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_first_install_failure_keeps_bootstrap_marker_for_retry(pi):
+    import shutil
+
+    shutil.rmtree(pi.install)
+    pi.bootstrap_marker.parent.mkdir(parents=True)
+    pi.bootstrap_marker.write_text("MIA vehicle bootstrap image\n")
+
+    code, result = pi.run(make_package("2.3.0"), extra_env={"DEPLOY_FAILS": "1"})
+
+    assert (code, result["step"]) == (1, "deploy")
+    assert pi.bootstrap_marker.is_file()
+    assert not (pi.update / "current").exists()
+
+
+@pytest.mark.req("REQ-ONB-010", "REQ-ONB-013")
+def test_bootstrap_can_defer_marker_clear_until_pairing_and_composition_finish(pi):
+    pi.bootstrap_marker.parent.mkdir(parents=True)
+    pi.bootstrap_marker.write_text("MIA vehicle bootstrap image\n")
+
+    code, result = pi.run(make_package("2.3.0"), extra_env={"MIA_DEFER_BOOTSTRAP_MARKER_CLEAR": "1"})
+
+    assert code == 0 and result["ok"] is True
+    assert pi.bootstrap_marker.is_file()
+    assert (pi.update / "current" / "manifest.json").is_file()
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_first_install_rejects_a_symlink_bootstrap_marker(pi, tmp_path):
+    import shutil
+
+    shutil.rmtree(pi.install)
+    target = tmp_path / "marker-target"
+    target.write_text("MIA vehicle bootstrap image\n")
+    pi.bootstrap_marker.parent.mkdir(parents=True)
+    pi.bootstrap_marker.symlink_to(target)
+
+    code, result = pi.run(make_package("2.3.0"))
+
+    assert (code, result["step"]) == (1, "bootstrap")
+    assert not pi.install.exists()
+    assert not (pi.update / "current").exists()
 
 
 def test_a_checksum_mismatch_changes_nothing(pi):

@@ -209,6 +209,15 @@ def test_label_matches_the_pair_tool_pattern(enroll, world):
 
 def _run(world, request, env_extra=None, **over):
     tmp = world.tmp
+    marker = tmp / "etc" / "bootstrap-ready"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch(exist_ok=True)
+    systemctl = tmp / "systemctl"
+    systemctl.write_text("#!/bin/sh\nexit 0\n")
+    systemctl.chmod(0o755)
+    bluetoothctl = tmp / "bluetoothctl"
+    bluetoothctl.write_text("#!/bin/sh\nprintf 'Controller AA:BB:CC:DD:EE:FF (public)\\n'")
+    bluetoothctl.chmod(0o755)
     env = {
         "PATH": os.environ["PATH"],
         "MIA_ALLOWED_SIGNERS": str(world.allowed),
@@ -222,7 +231,18 @@ def _run(world, request, env_extra=None, **over):
         "MIA_ENROLL_SKIP_CHOWN": "1",
         "MIA_PHONES_FILE": str(tmp / "state" / "phones.json"),
         "MIA_PAIRING_WINDOW": str(tmp / "run" / "pairing-window"),
+        "MIA_BOOTSTRAP_MARKER": str(marker),
+        "MIA_BOOTSTRAP_AUTHORIZED_KEYS": str(tmp / "etc" / "bootstrap_authorized_keys"),
+        "MIA_ENROLL_ALLOWED_KEYS": str(tmp / "etc" / "enroll_authorized_keys"),
+        "MIA_PROMOTE_AUTHORIZED_KEYS": str(tmp / "etc" / "promote_authorized_keys"),
+        "MIA_SYSTEMCTL": str(systemctl),
+        "MIA_BLUETOOTHCTL": str(bluetoothctl),
+        "MIA_HOTSPOT_PSK_FILE": str(tmp / "etc" / "hotspot.psk"),
+        "MIA_DEVICE_CONFIG_COMPOSER": str(tmp / "compose-device-config"),
     }
+    composer = Path(env["MIA_DEVICE_CONFIG_COMPOSER"])
+    composer.write_text("#!/bin/sh\nexit \"${MIA_COMPOSE_FAILS:-0}\"\n")
+    composer.chmod(0o755)
     env.update(env_extra or {})
     return subprocess.run([sys.executable, str(TOOL)], input=json.dumps(request) + "\n", env=env, capture_output=True,
                           text=True, timeout=60)
@@ -237,14 +257,139 @@ def _last(done):
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
+def _bootstrap(world, *, update_ok=True, hotspot=False, env_extra=None):
+    tmp = world.tmp
+    updater = tmp / "mia-apply-update"
+    updater.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "sys.stdin.buffer.read()\n"
+        f"print(json.dumps({{'ok': {update_ok!r}, 'step': 'done', 'version': '1.0.0', 'error': None}}))\n"
+    )
+    updater.chmod(0o755)
+    systemctl = tmp / "systemctl"
+    systemctl.write_text("#!/bin/sh\nexit 0\n")
+    systemctl.chmod(0o755)
+    composer = tmp / "compose-device-config"
+    composer.write_text("#!/bin/sh\nexit \"${MIA_COMPOSE_FAILS:-0}\"\n")
+    composer.chmod(0o755)
+    config_d = tmp / "etc" / "config.d"
+    config_d.mkdir(parents=True, exist_ok=True)
+    if hotspot:
+        (config_d / "50-phone.json").write_text(json.dumps({"network": {"mia_car_hotspot": True}}))
+        hotspot_tool = tmp / "setup-nm-hotspot.sh"
+        psk = tmp / "etc" / "hotspot.psk"
+        log = tmp / "hotspot.log"
+        hotspot_tool.write_text(
+            "#!/bin/sh\n"
+            f"echo \"$*\" >> '{log}'\n"
+            f"if [ \"$2\" = --prepare-only ]; then printf 'test-hotspot-secret-1234\\n' > '{psk}'; chmod 600 '{psk}'; fi\n"
+            "exit 0\n"
+        )
+        hotspot_tool.chmod(0o755)
+        systemd_run = tmp / "systemd-run"
+        systemd_run.write_text(f"#!/bin/sh\necho \"$*\" >> '{log}'\nexit 0\n")
+        systemd_run.chmod(0o755)
+        bluetoothctl = tmp / "bluetoothctl"
+        bluetoothctl.write_text("#!/bin/sh\nprintf 'Controller AA:BB:CC:DD:EE:FF (public)\\n'")
+        bluetoothctl.chmod(0o755)
+    env = {
+        "PATH": os.environ["PATH"],
+        "MIA_ENROLL_DIR": str(tmp / "state"),
+        "MIA_BOOTSTRAP_MARKER": str(tmp / "etc" / "bootstrap-ready"),
+        "MIA_BOOTSTRAP_AUTHORIZED_KEYS": str(tmp / "etc" / "bootstrap_authorized_keys"),
+        "MIA_PROMOTE_AUTHORIZED_KEYS": str(tmp / "etc" / "promote_authorized_keys"),
+        "MIA_PAIRING_WINDOW": str(tmp / "run" / "pairing-window"),
+        "MIA_CONFIG_D": str(config_d),
+        "MIA_ENV_FILE": str(tmp / "etc" / "environment"),
+        "MIA_UPDATE_TOOL": str(updater),
+        "MIA_SYSTEMCTL": str(systemctl),
+        "MIA_DEVICE_CONFIG_COMPOSER": str(composer),
+        "MIA_INSTALL_FINALIZER": str(TOOL),
+        "MIA_ENROLL_SKIP_ROOT_CHECK": "1",
+        "MIA_BOOTSTRAP_NOW": str(NOW),
+        "MIA_BOOTSTRAP_SKIP_ROOT_CHECK": "1",
+        "MIA_BOOTSTRAP_SKIP_OWNER_CHECK": "1",
+    }
+    if hotspot:
+        env.update({
+            "MIA_HOTSPOT_TOOL": str(hotspot_tool),
+            "MIA_HOTSPOT_PSK_FILE": str(tmp / "etc" / "hotspot.psk"),
+            "MIA_SYSTEMD_RUN": str(systemd_run),
+            "MIA_BLUETOOTHCTL": str(bluetoothctl),
+        })
+    env.update(env_extra or {})
+    return subprocess.run([sys.executable, str(ROOT / "bin" / "mia-apply-bootstrap")], input=b"package",
+                          env=env, capture_output=True, timeout=60)
+
+
+def _promote(world, *, now=NOW, env_extra=None):
+    tmp = world.tmp
+    leases = tmp / "dnsmasq-wlan0.leases"
+    if not leases.exists():
+        leases.write_text(f"{NOW + 3600} aa:bb:cc:00:11:22 192.168.4.44 phone *\n")
+    systemctl = tmp / "systemctl"
+    systemctl.write_text("#!/bin/sh\nexit 0\n")
+    systemctl.chmod(0o755)
+    composer = tmp / "compose-device-config"
+    composer.write_text("#!/bin/sh\nexit \"${MIA_COMPOSE_FAILS:-0}\"\n")
+    composer.chmod(0o755)
+    env = {
+        "PATH": os.environ["PATH"],
+        "MIA_ENROLL_DIR": str(tmp / "state"),
+        "MIA_ENROLL_NOW": str(now),
+        "MIA_ENROLL_SKIP_CHOWN": "1",
+        "MIA_PAIR_TOOL": str(PAIR),
+        "MIA_AUTHORIZED_KEYS": str(tmp / "etc" / "update_authorized_keys"),
+        "MIA_ENV_FILE": str(tmp / "etc" / "environment"),
+        "MIA_CONFIG_D": str(tmp / "etc" / "config.d"),
+        "MIA_PHONES_FILE": str(tmp / "state" / "phones.json"),
+        "MIA_PROMOTE_AUTHORIZED_KEYS": str(tmp / "etc" / "promote_authorized_keys"),
+        "MIA_BOOTSTRAP_AUTHORIZED_KEYS": str(tmp / "etc" / "bootstrap_authorized_keys"),
+        "MIA_ENROLL_ALLOWED_KEYS": str(tmp / "etc" / "enroll_authorized_keys"),
+        "MIA_HOTSPOT_LEASES": str(leases),
+        "SSH_CONNECTION": "192.168.4.44 54321 192.168.4.1 22",
+        "MIA_SYSTEMCTL": str(systemctl),
+        "MIA_DEVICE_CONFIG_COMPOSER": str(composer),
+    }
+    env.update(env_extra or {})
+    return subprocess.run([sys.executable, str(TOOL), "--promote"], input='{"bonded":true}\n', env=env,
+                          capture_output=True, text=True, timeout=60)
+
+
 @pytest.mark.req("REQ-ONB-001", "REQ-ONB-003", "REQ-ONB-004", "REQ-ONB-005")
-def test_cli_enrolls_once_and_keeps_existing_environment_lines(world):
+def test_cli_stages_installs_and_promotes_only_after_install(world):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_text("FOO=bar\n# comment\nMIA_USER=mia\n")
-    done = _run(world, _request(world))
+    staged = _run(world, _request(world))
+    assert staged.returncode == 0, staged.stderr
+    assert _last(staged) == {"ok": True, "step": "awaiting_install", "error": None}
+    assert (world.tmp / "state" / "seen_jti").read_text().split() == ["jti-1"]
+    assert not (world.tmp / "etc" / "update_authorized_keys").exists()
+    assert not (world.tmp / "etc" / "config.d" / "60-billing.json").exists()
+    assert not env_file.read_text().count("MIA_API_KEY=")
+    assert (world.tmp / "etc" / "bootstrap_authorized_keys").is_file()
+    assert not (world.tmp / "etc" / "promote_authorized_keys").exists()
+
+    installed = _bootstrap(world)
+    assert installed.returncode == 0, installed.stderr.decode()
+    installed_result = json.loads(installed.stdout.decode().strip().splitlines()[-1])
+    assert installed_result["ok"] is True and installed_result["step"] == "installed"
+    assert json.loads((world.tmp / "state" / "pending.json").read_text())["phase"] == "installed"
+    finalized_key = [line for line in env_file.read_text().splitlines() if line.startswith("MIA_API_KEY=")][0]
+    assert len(finalized_key.split("=", 1)[1]) > 20
+    assert finalized_key.split("=", 1)[1] not in installed.stdout.decode() + installed.stderr.decode()
+    assert not (world.tmp / "etc" / "bootstrap_authorized_keys").exists()
+    assert (world.tmp / "etc" / "promote_authorized_keys").is_file()
+    promote_auth = (world.tmp / "etc" / "promote_authorized_keys").read_text()
+    assert 'command="/usr/bin/sudo /opt/mia/bin/mia-enroll --promote"' in promote_auth
+    assert world.phone_fp not in promote_auth  # key comment is diagnostic only; SSH public-key auth is the gate
+    assert not (world.tmp / "etc" / "update_authorized_keys").exists()
+
+    done = _promote(world)
     assert done.returncode == 0, done.stderr
-    assert _last(done) == {"ok": True, "step": "enrolled", "error": None}
+    assert _last(done) == {"ok": True, "step": "promoted", "error": None}
     lines = env_file.read_text().splitlines()
     assert lines[:3] == ["FOO=bar", "# comment", "MIA_USER=mia"]
     key_lines = [ln for ln in lines if ln.startswith("MIA_API_KEY=")]
@@ -256,7 +401,8 @@ def test_cli_enrolls_once_and_keeps_existing_environment_lines(world):
     assert billing == {"account_id": "acc-1", "plan": "pro", "entitlement_exp": NOW + 86400}
     keys = (world.tmp / "etc" / "update_authorized_keys").read_text()
     assert 'command="sudo /opt/mia/bin/mia-apply-update"' in keys and "mia-phone:phone-" in keys
-    assert (world.tmp / "state" / "seen_jti").read_text().split() == ["jti-1"]
+    assert json.loads((world.tmp / "state" / "pending.json").read_text())["phase"] == "promoted"
+    assert not (world.tmp / "etc" / "promote_authorized_keys").exists()
     # Replaying the same grant is refused and changes nothing.
     before = env_file.read_text(), keys
     again = _run(world, _request(world))
@@ -264,12 +410,91 @@ def test_cli_enrolls_once_and_keeps_existing_environment_lines(world):
     assert (env_file.read_text(), (world.tmp / "etc" / "update_authorized_keys").read_text()) == before
 
 
+@pytest.mark.req("REQ-ONB-013")
+def test_promotion_is_retryable_when_composed_configuration_cannot_be_written(world):
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world).returncode == 0
+
+    failed = _promote(world, env_extra={"MIA_COMPOSE_FAILS": "1"})
+    assert failed.returncode == 1 and _last(failed)["step"] == "grant"
+    assert json.loads((world.tmp / "state" / "pending.json").read_text())["phase"] == "installed"
+
+    retry = _promote(world)
+    assert retry.returncode == 0 and _last(retry)["step"] == "promoted"
+
+
+@pytest.mark.req("REQ-ONB-005", "REQ-ONB-013")
+def test_install_finalization_generates_auth_and_billing_without_promotion(world):
+    env_file = world.tmp / "etc" / "environment"
+    assert _run(world, _request(world)).returncode == 0
+
+    installed = _bootstrap(world)
+
+    assert installed.returncode == 0
+    assert "MIA_API_KEY=" in env_file.read_text()
+    assert env_file.stat().st_mode & 0o777 == 0o600
+    assert (world.tmp / "etc" / "config.d" / "60-billing.json").is_file()
+    assert not (world.tmp / "etc" / "update_authorized_keys").exists()
+    assert (world.tmp / "etc" / "promote_authorized_keys").is_file()
+
+
+@pytest.mark.req("REQ-ONB-012")
+def test_first_install_returns_only_the_grant_authorized_radio_handoff(world):
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world, hotspot=True)
+    result = json.loads(done.stdout.decode().strip().splitlines()[-1])
+    assert done.returncode == 0 and result["step"] == "installed"
+    assert result["pairing"] == {
+        "bluetooth_address": "AA:BB:CC:DD:EE:FF",
+        "wifi_ssid": "MIA-Car",
+        "wifi_password": "test-hotspot-secret-1234",
+        "wifi_host": "192.168.4.1",
+    }
+    assert "test-hotspot-secret-1234" not in done.stderr.decode()
+    env_file = world.tmp / "etc" / "environment"
+    assert "MIA_API_KEY=" in env_file.read_text()
+    assert env_file.stat().st_mode & 0o777 == 0o600
+    calls = (world.tmp / "hotspot.log").read_text().splitlines()
+    assert calls[0] == "--i-know-this-drops-wlan0 --prepare-only"
+    assert "--on-active=30s" in calls[1] and "--i-know-this-drops-wlan0" in calls[1]
+
+
+@pytest.mark.req("REQ-ONB-012")
+def test_reauthorized_installed_pi_returns_radio_details_again_after_process_restart(world):
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world, hotspot=True).returncode == 0
+    request = _request(world, claims=world.claims(jti="jti-retry"))
+    done = _run(world, request)
+    result = _last(done)
+    assert done.returncode == 0 and result["step"] == "installed"
+    assert result["pairing"]["wifi_password"] == "test-hotspot-secret-1234"
+
+
+@pytest.mark.req("REQ-ONB-007", "REQ-ONB-012")
+def test_promotion_records_the_mac_from_the_pi_side_dhcp_lease(world):
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world, hotspot=True).returncode == 0
+    leases = world.tmp / "dnsmasq-wlan0.leases"
+    leases.write_text(f"{NOW + 3600} aa:bb:cc:00:11:22 192.168.4.44 phone *\n")
+    done = _promote(world, env_extra={
+        "SSH_CONNECTION": "192.168.4.44 54321 192.168.4.1 22",
+        "MIA_HOTSPOT_LEASES": str(leases),
+    })
+    assert done.returncode == 0
+    phone = json.loads((world.tmp / "state" / "phones.json").read_text())["phones"][world.phone_fp]
+    assert phone["mac"] == "aa:bb:cc:00:11:22" and phone["bonded"] is True
+    assert type(phone["updated"]) is int
+
+
 @pytest.mark.req("REQ-ONB-005")
 def test_cli_leaves_an_existing_api_key_alone(world):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_text("MIA_API_KEY=keep-me-1234567890\n")
-    done = _run(world, _request(world))
+    staged = _run(world, _request(world))
+    assert staged.returncode == 0, staged.stderr
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world)
     assert done.returncode == 0, done.stderr
     assert env_file.read_text() == "MIA_API_KEY=keep-me-1234567890\n"
     assert "keep-me" not in done.stdout + done.stderr
@@ -291,8 +516,22 @@ def test_cli_refusal_changes_no_state(world):
     junk = subprocess.run([sys.executable, str(TOOL)], input="not json\n", capture_output=True, text=True,
                           env={"PATH": os.environ["PATH"], "MIA_ENROLL_DIR": str(world.tmp / "state")})
     assert junk.returncode == 1 and _last(junk)["ok"] is False
-    for name in ("state", "etc"):
-        assert not (world.tmp / name).exists() or not any(p.is_file() and p.stat().st_size for p in (world.tmp / name).rglob("*")), name
+    assert not (world.tmp / "state" / "seen_jti").exists()
+    assert not (world.tmp / "etc" / "enroll_authorized_keys").exists()
+
+
+@pytest.mark.req("REQ-ONB-003")
+def test_promote_action_is_not_available_through_the_general_enrollment_account(world):
+    done = _run(world, {"action": "promote"})
+    assert done.returncode == 1 and _last(done)["step"] == "input"
+    assert not (world.tmp / "state" / "seen_jti").exists()
+
+
+@pytest.mark.req("REQ-ONB-004")
+def test_promote_refuses_until_the_bootstrap_install_succeeds(world):
+    assert _run(world, _request(world)).returncode == 0
+    done = _promote(world)
+    assert done.returncode == 1 and "first install has not completed" in _last(done)["error"]
 
 
 # --- fix round 1 -----------------------------------------------------------------------------------------------------
@@ -312,7 +551,8 @@ def test_cli_whitespace_jti_refused_and_nothing_stored(world):
     done = _run(world, _request(world, claims=world.claims(jti="a b")))
     assert done.returncode == 1 and _last(done)["ok"] is False and "jti" in _last(done)["error"]
     assert not (world.tmp / "state" / "seen_jti").exists()
-    assert not (world.tmp / "etc").exists()
+    assert not (world.tmp / "etc" / "enroll_authorized_keys").exists()
+    assert not (world.tmp / "etc" / "bootstrap_authorized_keys").exists()
 
 
 @pytest.mark.req("REQ-ONB-003")
@@ -333,9 +573,11 @@ def _failing_pair_tool(world) -> Path:
 
 
 @pytest.mark.req("REQ-ONB-003")
-def test_cli_failed_pairing_burns_the_grant(world):
+def test_cli_failed_staging_burns_the_grant(world):
     req = _request(world)
-    bad = _run(world, req, env_extra={"MIA_PAIR_TOOL": str(_failing_pair_tool(world))})
+    blocker = world.tmp / "not-a-directory"
+    blocker.write_text("x")
+    bad = _run(world, req, env_extra={"MIA_ENROLL_ALLOWED_KEYS": str(blocker / "enroll_authorized_keys")})
     assert bad.returncode == 1 and _last(bad)["ok"] is False
     assert (world.tmp / "state" / "seen_jti").read_text().splitlines() == ["jti-1"]
     retry = _run(world, req)
@@ -348,10 +590,34 @@ def test_cli_failed_billing_write_burns_the_grant(world):
     blocker = world.tmp / "blocker"
     blocker.write_text("a file, not a directory")
     req = _request(world)
-    bad = _run(world, req, env_extra={"MIA_CONFIG_D": str(blocker / "config.d")})
+    assert _run(world, req).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    bad = _promote(world, env_extra={"MIA_CONFIG_D": str(blocker / "config.d")})
     assert bad.returncode == 1 and _last(bad)["ok"] is False
-    retry = _run(world, req)
-    assert retry.returncode == 1 and "replay" in _last(retry)["error"]
+    retry = _promote(world)
+    assert retry.returncode == 0 and _last(retry)["step"] == "promoted"
+
+
+@pytest.mark.req("REQ-ONB-004")
+def test_bootstrap_expires_without_consuming_the_pending_install(world):
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world, env_extra={"MIA_BOOTSTRAP_NOW": str(NOW + 300)})
+    result = json.loads(done.stdout.decode().strip().splitlines()[-1])
+    assert done.returncode == 1 and result["ok"] is False and "expired" in result["error"]
+    assert json.loads((world.tmp / "state" / "pending.json").read_text())["phase"] == "awaiting_install"
+    assert (world.tmp / "etc" / "bootstrap_authorized_keys").is_file()
+    assert not (world.tmp / "etc" / "promote_authorized_keys").exists()
+
+
+@pytest.mark.req("REQ-ONB-004")
+def test_failed_bootstrap_update_keeps_only_the_temporary_retry_capability(world):
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world, update_ok=False)
+    result = json.loads(done.stdout.decode().strip().splitlines()[-1])
+    assert done.returncode == 1 and result["ok"] is False
+    assert json.loads((world.tmp / "state" / "pending.json").read_text())["phase"] == "awaiting_install"
+    assert (world.tmp / "etc" / "bootstrap_authorized_keys").is_file()
+    assert not (world.tmp / "etc" / "promote_authorized_keys").exists()
 
 
 @pytest.mark.req("REQ-ONB-005")
@@ -360,7 +626,9 @@ def test_cli_empty_api_key_line_counts_as_absent(world, empty):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_text("FOO=bar\n" + empty)
-    done = _run(world, _request(world))
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world)
     assert done.returncode == 0, done.stderr
     lines = env_file.read_text().splitlines()
     assert lines[:2] == ["FOO=bar", empty.rstrip("\n")]  # existing lines untouched
@@ -374,7 +642,9 @@ def test_cli_api_key_set_then_blanked_later_gets_a_new_line(world):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_text("MIA_API_KEY=old-secret-123\nMIA_API_KEY=\n")
-    done = _run(world, _request(world))
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world)
     assert done.returncode == 0
     lines = env_file.read_text().splitlines()
     assert lines[:2] == ["MIA_API_KEY=old-secret-123", "MIA_API_KEY="] and len(lines) == 3
@@ -385,11 +655,17 @@ def test_cli_always_ends_with_the_json_line_on_internal_errors(world):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_bytes(b"MIA_USER=\xff\xfe\n")
-    bad_env = _run(world, _request(world))
+    assert _run(world, _request(world)).returncode == 0
+    bootstrap = _bootstrap(world)
+    assert bootstrap.returncode != 0
+    assert b"Traceback" not in bootstrap.stdout + bootstrap.stderr
+    assert b"MIA_USER" not in bootstrap.stdout + bootstrap.stderr
+    bad_env = _promote(world)
     assert bad_env.returncode != 0
     last = _last(bad_env)
-    assert last["ok"] is False and last["step"] in ("internal", "io") and last["error"]
-    bad_now = _run(world, _request(world), env_extra={"MIA_ENROLL_NOW": "not-a-number"})
+    assert last["ok"] is False and last["error"]
+    assert "Traceback" not in bad_env.stdout
+    bad_now = _run(world, _request(world, claims=world.claims(jti="jti-bad-now")), env_extra={"MIA_ENROLL_NOW": "not-a-number"})
     assert bad_now.returncode != 0
     last = _last(bad_now)
     assert last["ok"] is False and last["step"] == "internal" and "not-a-number" not in last["error"]
@@ -401,9 +677,11 @@ def test_internal_error_message_never_contains_environment_file_content(world):
     env_file = world.tmp / "etc" / "environment"
     env_file.parent.mkdir()
     env_file.write_bytes(b"MIA_API_KEY=topsecretvalue\n\xff\n")
-    done = _run(world, _request(world))
-    assert done.returncode != 0 and _last(done)["ok"] is False
-    assert "topsecretvalue" not in done.stdout + done.stderr
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world)
+    assert done.returncode != 0
+    assert b"topsecretvalue" not in done.stdout + done.stderr
+    assert b"Traceback" not in done.stdout + done.stderr
 
 
 # --- phone registry and Bluetooth pairing window (REQ-ONB-007, REQ-ONB-009) ------------------------------------------
@@ -414,36 +692,54 @@ def _registry():
 
 
 @pytest.mark.req("REQ-ONB-007")
-def test_cli_registers_the_phone_by_fingerprint_with_its_mac(world):
+def test_cli_ignores_client_asserted_mac_and_registers_after_promotion(world):
     request = _request(world)
     request["phone_mac"] = "AA:BB:CC:00:11:22"
-    done = _run(world, request)
+    assert _run(world, request).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world)
     assert done.returncode == 0, done.stderr
-    assert _last(done) == {"ok": True, "step": "enrolled", "error": None}  # no warning key when all went well
+    assert _last(done) == {"ok": True, "step": "promoted", "error": None}
     stored = json.loads((world.tmp / "state" / "phones.json").read_text())["phones"]
-    assert stored[world.phone_fp]["mac"] == "aa:bb:cc:00:11:22" and stored[world.phone_fp]["bonded"] is False
+    assert stored[world.phone_fp]["mac"] == "aa:bb:cc:00:11:22" and stored[world.phone_fp]["bonded"] is True
     assert list(stored) == [world.phone_fp]
 
 
 @pytest.mark.req("REQ-ONB-007")
 @pytest.mark.parametrize("mac", [None, "not-a-mac", 5, "aa:bb:cc:00:11"])
-def test_cli_missing_or_invalid_mac_registers_with_an_empty_mac(world, mac):
+def test_cli_ignores_missing_or_invalid_client_mac_and_uses_the_pi_lease(world, mac):
     request = _request(world)
     if mac is not None:
         request["phone_mac"] = mac
-    done = _run(world, request)
+    assert _run(world, request).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world)
     assert _last(done)["ok"] is True
     stored = json.loads((world.tmp / "state" / "phones.json").read_text())["phones"]
-    assert stored[world.phone_fp]["mac"] == ""
+    assert stored[world.phone_fp]["mac"] == "aa:bb:cc:00:11:22"  # only the Pi-side lease is trusted
+
+
+@pytest.mark.req("REQ-ONB-007")
+def test_promotion_warns_when_the_pi_cannot_find_the_authenticated_lease(world):
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world, env_extra={"SSH_CONNECTION": "192.168.4.99 54321 192.168.4.1 22"})
+    result = _last(done)
+    assert done.returncode == 0 and result["ok"] is True
+    assert "Pi-side DHCP lease" in result["warning"]
+    phone = json.loads((world.tmp / "state" / "phones.json").read_text())["phones"][world.phone_fp]
+    assert phone["mac"] == "" and phone["bonded"] is True
 
 
 @pytest.mark.req("REQ-ONB-007")
 def test_cli_registry_failure_keeps_the_pairing_and_warns(world):
     blocker = world.tmp / "blocker"
     blocker.write_text("a file, so the registry directory cannot be made")
-    done = _run(world, _request(world), env_extra={"MIA_PHONES_FILE": str(blocker / "phones.json")})
+    assert _run(world, _request(world)).returncode == 0
+    assert _bootstrap(world).returncode == 0
+    done = _promote(world, env_extra={"MIA_PHONES_FILE": str(blocker / "phones.json")})
     last = _last(done)
-    assert done.returncode == 0 and last["ok"] is True and last["step"] == "enrolled" and last["error"] is None
+    assert done.returncode == 0 and last["ok"] is True and last["step"] == "promoted" and last["error"] is None
     assert "registry" in last["warning"]
     assert "mia-phone:phone-" in (world.tmp / "etc" / "update_authorized_keys").read_text()  # pairing not undone
     assert (world.tmp / "state" / "seen_jti").read_text().split() == ["jti-1"]
@@ -459,8 +755,9 @@ def test_cli_refused_request_registers_nothing(world):
 @pytest.mark.req("REQ-ONB-009")
 def test_cli_opens_a_120_second_pairing_window_after_success(world):
     window = world.tmp / "run" / "pairing-window"
-    done = _run(world, _request(world))
-    assert _last(done)["ok"] is True
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world)
+    assert json.loads(done.stdout.decode().strip().splitlines()[-1])["ok"] is True
     assert window.read_text().strip() == str(NOW + 120)
     assert window.stat().st_mode & 0o777 == 0o644  # the unprivileged agent user must be able to read it
 
@@ -476,8 +773,9 @@ def test_cli_refusal_opens_no_pairing_window(world):
 def test_cli_window_failure_is_a_warning_not_an_error(world):
     blocker = world.tmp / "blocker"
     blocker.write_text("x")
-    done = _run(world, _request(world), env_extra={"MIA_PAIRING_WINDOW": str(blocker / "pairing-window")})
-    last = _last(done)
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world, env_extra={"MIA_PAIRING_WINDOW": str(blocker / "pairing-window")})
+    last = json.loads(done.stdout.decode().strip().splitlines()[-1])
     assert done.returncode == 0 and last["ok"] is True and "pairing window" in last["warning"]
 
 
@@ -558,15 +856,17 @@ def test_cli_state_files_are_private(world):
     assert _last(_run(world, _request(world)))["ok"] is True
     state = world.tmp / "state"
     assert state.stat().st_mode & 0o777 == 0o700
-    for name in ("seen_jti", "lock", "phones.json"):
+    for name in ("seen_jti", "lock", "pending.json"):
         assert (state / name).stat().st_mode & 0o777 == 0o600, name
+    assert not (state / "phones.json").exists()
 
 
 @pytest.mark.req("REQ-ONB-009")
 def test_cli_window_dir_is_world_readable_and_the_window_lands_in_it(world):
     run = world.tmp / "run"
-    done = _run(world, _request(world))
-    assert _last(done)["ok"] is True
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world)
+    assert json.loads(done.stdout.decode().strip().splitlines()[-1])["ok"] is True
     assert run.stat().st_mode & 0o777 == 0o755
     assert (run / "pairing-window").read_text().strip() == str(NOW + 120)
 
@@ -576,7 +876,8 @@ def test_cli_window_dir_symlink_is_a_warning_and_writes_nothing(world):
     real = world.tmp / "elsewhere"
     real.mkdir()
     (world.tmp / "run").symlink_to(real)
-    done = _run(world, _request(world))
-    last = _last(done)
-    assert last["ok"] is True and "pairing window" in last["warning"]
+    assert _run(world, _request(world)).returncode == 0
+    done = _bootstrap(world)
+    last = json.loads(done.stdout.decode().strip().splitlines()[-1])
+    assert done.returncode == 0 and last["ok"] is True and "pairing window" in last["warning"]
     assert list(real.iterdir()) == []

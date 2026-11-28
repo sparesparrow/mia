@@ -164,7 +164,7 @@ def _warn_open_once() -> None:
         _warned_open = True
         logger.warning(
             "API authentication is NOT enforced: no API key configured. "
-            "Set MIA_API_KEY (or MIA_AUTH_DISABLED=1 to silence this)."
+            "Set MIA_API_KEY (or complete phone onboarding; MIA_AUTH_DISABLED=1 disables the warning)."
         )
 
 

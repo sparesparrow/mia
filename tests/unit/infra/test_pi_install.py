@@ -34,7 +34,7 @@ ON_PI_SCRIPTS = [
     SCRIPTS / "deploy-production-rpi.sh",
     SCRIPTS / "setup-ble-service.sh",
 ]
-SHIMMED = ("apt-get", "systemctl", "useradd", "usermod", "chown")
+SHIMMED = ("apt-get", "systemctl", "useradd", "usermod", "chown", "avahi-daemon")
 CORE_UNITS = (
     "zmq-broker.service",
     "mia-api.service",
@@ -71,6 +71,9 @@ def pi(tmp_path_factory):
 
     install_dir = root / "opt" / "mia"
     systemd_dir = root / "systemd"
+    avahi_dir = root / "avahi" / "services"
+    avahi_dir.mkdir(parents=True)
+    (avahi_dir / "mia-bootstrap.service").write_text("temporary SSH discovery\n")
     wrapper = root / "usr" / "local" / "bin" / "mia-python"
     env = {
         "PATH": f"{shim_dir}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -79,6 +82,7 @@ def pi(tmp_path_factory):
         "MIA_USE_SUDO": "0",
         "MIA_INSTALL_DIR": str(install_dir),
         "MIA_SYSTEMD_DIR": str(systemd_dir),
+        "MIA_AVAHI_SERVICE_DIR": str(avahi_dir),
         "MIA_ENV_FILE": str(env_file),
         "MIA_PYTHON_WRAPPER": str(wrapper),
         "MIA_BASE_PYTHON": sys.executable,
@@ -120,6 +124,7 @@ def pi(tmp_path_factory):
         install=install_dir,
         venv=install_dir / "venv",
         systemd=systemd_dir,
+        avahi=avahi_dir,
         env_file=env_file,
         wrapper=wrapper,
         calls=calls.read_text() if calls.exists() else "",
@@ -207,6 +212,7 @@ def test_the_installed_api_imports_under_the_unit_pythonpath(pi):
     lines = result.stdout.strip().splitlines()
     assert Path(lines[-2]).resolve().is_relative_to(pi.install.resolve())
     assert lines[-1] == "True True", result.stderr[-2000:]
+    assert (pi.install / "bin" / "mia-compose-device-config").is_file()
 
 
 def test_the_wrapper_and_mia_python_run_the_venv(pi):
@@ -237,9 +243,25 @@ def test_the_environment_file_keeps_the_api_key_and_drops_pythonhome(pi):
     assert stat.S_IMODE(pi.env_file.stat().st_mode) == 0o600
 
 
+@pytest.mark.req("REQ-ONB-013")
+def test_the_root_device_config_composer_is_installed(pi):
+    composer = pi.install / "bin" / "mia-compose-device-config"
+    assert composer.is_file()
+    assert stat.S_IMODE(composer.stat().st_mode) == 0o755
+
+
 def test_the_core_units_are_enabled_and_systemd_reloaded(pi):
     assert "systemctl daemon-reload" in pi.calls
     assert f"systemctl enable {' '.join(CORE_UNITS)}" in pi.calls
+
+
+@pytest.mark.req("REQ-ONB-010")
+def test_install_promotes_bootstrap_discovery_to_the_api_service(pi):
+    service = REPO_ROOT / "infra" / "deploy" / "avahi-mia-api.service"
+    assert (pi.avahi / "mia-api.service").read_bytes() == service.read_bytes()
+    assert not (pi.avahi / "mia-bootstrap.service").exists()
+    assert "avahi-daemon" in pi.calls
+    assert "systemctl restart avahi-daemon" in pi.calls
 
 
 def test_the_service_user_is_created_and_owns_the_data_directory(pi):

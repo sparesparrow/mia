@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Temporary discovery record for the phone-led MIA first install. The app probes SSH on port 22. -->
+<service-group>
+  <name replace-wildcards="yes">MIA setup on %h</name>
+  <service>
+    <type>_mia-api._tcp</type>
+    <port>22</port>
+    <txt-record>mode=bootstrap</txt-record>
+    <txt-record>version=1</txt-record>
+  </service>
+</service-group>

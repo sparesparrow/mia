@@ -113,6 +113,16 @@ def test_apply_runs_nmcli_writes_psk_and_reservations(box):
     assert len(lines) == 1 and lines[0].startswith(f"dhcp-host={MAC},192.168.4.")
 
 
+def test_prepare_only_writes_the_secret_profile_without_activating_the_hotspot(box):
+    done = box.run(FLAG, "--prepare-only")
+    assert done.returncode == 0, done.stderr
+    assert "activation is deferred" in done.stdout
+    assert box.psk.is_file() and box.keyfile.is_file()
+    assert box.psk.read_text().strip() not in done.stdout + done.stderr
+    assert "connection reload" in box.calls()
+    assert not any(call.startswith("connection up MIA-Car") for call in box.calls())
+
+
 def test_the_passphrase_is_never_an_argument_and_the_keyfile_is_root_only(box):
     assert box.run(FLAG).returncode == 0
     psk = box.psk.read_text().strip()

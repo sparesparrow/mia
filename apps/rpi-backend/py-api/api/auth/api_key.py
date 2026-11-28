@@ -22,6 +22,8 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+from api.device_config import configured_api_key
+
 
 @dataclass
 class APIKeyInfo:
@@ -71,18 +73,18 @@ class APIKeyAuth:
             logger.warning("API authentication is DISABLED (MIA_AUTH_DISABLED=1)")
             return
 
-        # Load master API key from environment
-        master_key = os.environ.get('MIA_API_KEY')
+        # The root-composed systemd credential is authoritative; retain the environment fallback for legacy installs.
+        master_key = configured_api_key() or os.environ.get('MIA_API_KEY')
         if master_key:
             key_hash = self._hash_key(master_key)
             self._keys.append(APIKeyInfo(
                 key_id="master",
-                name="Master API Key (env)",
+                name="Master API Key",
                 hashed_key=key_hash,
                 created_at=datetime.now(),
                 scopes=["admin", "read", "write"]
             ))
-            logger.info("Loaded master API key from environment")
+            logger.info("Loaded master API key")
 
         # Load additional keys (comma-separated)
         additional_keys = os.environ.get('MIA_API_KEYS', '')

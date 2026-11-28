@@ -33,6 +33,17 @@
         "interval_ms": {"type": "integer", "minimum": 100, "maximum": 60000},
         "enabled": {"type": "boolean"}
       }
+    },
+    "network": {
+      "description": "Phone-led vehicle network choices.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mia_car_hotspot": {
+          "description": "Replace wlan0's current connection with the MIA-Car AP after a phone-approved install.",
+          "type": "boolean"
+        }
+      }
     }
   }
 }

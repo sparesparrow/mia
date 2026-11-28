@@ -4,6 +4,7 @@
 # fingerprint) get a fixed address through a dnsmasq-shared.d fragment.
 #
 #   setup-nm-hotspot.sh --i-know-this-drops-wlan0 [--dry-run]    create/refresh and bring up the hotspot
+#   setup-nm-hotspot.sh --i-know-this-drops-wlan0 --prepare-only write the profile without activating it
 #   setup-nm-hotspot.sh --disable [--dry-run]                    take it down, delete it, remove the fragment
 #
 # wlan0 becomes the access point, so the Pi loses it as an uplink: the flag is mandatory for enabling. --dry-run
@@ -31,12 +32,13 @@ FRAGMENT="$FRAGMENT_DIR/mia-phones.conf"
 KEYFILE_DIR="${MIA_NM_CONNECTIONS_DIR:-/etc/NetworkManager/system-connections}"
 KEYFILE="$KEYFILE_DIR/$CON.nmconnection"
 
-confirmed=0 disable=0 dry=0
+confirmed=0 disable=0 dry=0 prepare_only=0
 for arg in "$@"; do
     case "$arg" in
         --i-know-this-drops-wlan0) confirmed=1 ;;
         --disable) disable=1 ;;
         --dry-run) dry=1 ;;
+        --prepare-only) prepare_only=1 ;;
         *) echo "setup-nm-hotspot: unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -44,6 +46,10 @@ done
 if [ "$disable" -eq 0 ] && [ "$confirmed" -ne 1 ]; then
     echo "setup-nm-hotspot: refusing: this turns $IFNAME into an access point and drops it as the Pi's uplink." >&2
     echo "Run again with --i-know-this-drops-wlan0 if that is what you want." >&2
+    exit 2
+fi
+if [ "$disable" -eq 1 ] && [ "$prepare_only" -eq 1 ]; then
+    echo "setup-nm-hotspot: --prepare-only cannot be combined with --disable." >&2
     exit 2
 fi
 
@@ -116,7 +122,7 @@ if [ "$dry" -eq 1 ]; then
     printf 'DRY-RUN: keyfile %s (mode 600) = output of the next command plus psk=<redacted> read from %s:\n' "$KEYFILE" "$PSK_FILE"
     run "${ADD_ARGS[@]}"
     run nmcli connection reload
-    run nmcli connection up "$CON"
+    if [ "$prepare_only" -eq 0 ]; then run nmcli connection up "$CON"; fi
     exit 0
 fi
 
@@ -158,5 +164,9 @@ chmod 600 "$tmpkey"
 mv "$tmpkey" "$KEYFILE"
 trap - EXIT
 nmcli connection reload
+if [ "$prepare_only" -eq 1 ]; then
+    echo "hotspot $SSID profile is prepared; activation is deferred"
+    exit 0
+fi
 nmcli connection up "$CON" >/dev/null
 echo "hotspot $SSID is up; passphrase is in $PSK_FILE"

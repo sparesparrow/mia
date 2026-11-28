@@ -33,6 +33,7 @@ INSTALL_DIR="${MIA_INSTALL_DIR:-/opt/mia}"
 SYSTEMD_DIR="${MIA_SYSTEMD_DIR:-/etc/systemd/system}"
 ENV_FILE="${MIA_ENV_FILE:-/etc/mia/environment}"
 PYTHON_WRAPPER="${MIA_PYTHON_WRAPPER:-/usr/local/bin/mia-python}"
+AVAHI_SERVICE_DIR="${MIA_AVAHI_SERVICE_DIR:-/etc/avahi/services}"
 BASE_PYTHON="${MIA_BASE_PYTHON:-python3}"
 PY_REQUIREMENTS="${MIA_PY_REQUIREMENTS:-$PROJECT_ROOT/apps/rpi-backend/py-api/requirements.txt}"
 SERVICE_USER="${MIA_USER:-mia}"
@@ -95,6 +96,7 @@ install_system_packages() {
         python3-gi \
         espeak-ng \
         bluez-tools \
+        avahi-daemon \
         mosquitto \
         mosquitto-clients
 }
@@ -153,7 +155,7 @@ install_update_tool() {
     # sudoers rule of install-enroll-access.sh names, and the phone registry that both call as a sibling file
     # (ADR-0025). All root-owned and not writable by anyone else, like mia-apply-update.
     local name
-    for name in mia-update-pair mia-enroll mia-phone-registry; do
+    for name in mia-update-pair mia-apply-bootstrap mia-enroll mia-phone-registry mia-compose-device-config; do
         if [[ -f "$PROJECT_ROOT/bin/$name" ]]; then
             run_privileged install -m 755 "$PROJECT_ROOT/bin/$name" "$INSTALL_DIR/bin/$name"
         fi
@@ -234,6 +236,27 @@ install_units() {
     run_privileged systemctl enable "${CORE_UNITS[@]}"
 }
 
+install_avahi_service() {
+    local service="$PROJECT_ROOT/infra/deploy/avahi-mia-api.service"
+    [[ -f "$service" ]] || return 0
+
+    if ! command -v avahi-daemon >/dev/null 2>&1; then
+        if [[ -f "$AVAHI_SERVICE_DIR/mia-bootstrap.service" ]]; then
+            echo "Avahi is missing while the bootstrap advertisement is installed; refusing to leave discovery on SSH." >&2
+            return 1
+        fi
+        echo "avahi-daemon is not installed; skipping MIA mDNS service promotion."
+        return 0
+    fi
+
+    # Bootstrap temporarily advertises SSH on this service name so the phone can enroll. Promote it to API port
+    # 8000 once the MIA application has been installed.
+    run_privileged mkdir -p "$AVAHI_SERVICE_DIR"
+    run_privileged install -m 644 "$service" "$AVAHI_SERVICE_DIR/mia-api.service"
+    run_privileged rm -f "$AVAHI_SERVICE_DIR/mia-bootstrap.service"
+    run_privileged systemctl restart avahi-daemon
+}
+
 # One work directory per run, removed on every exit: it holds a copy of the environment file, API key included.
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -265,6 +288,7 @@ if [[ "$SKIP_PACKAGES" -eq 0 ]]; then
 fi
 point_units_at_venv
 install_units
+install_avahi_service
 update_claude_tooling
 
 echo ""

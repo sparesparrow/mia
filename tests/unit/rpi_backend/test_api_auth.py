@@ -2,10 +2,14 @@
 import unittest
 import os
 import sys
+import json
+import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), '../rpi'))
 
 from api.auth.api_key import APIKeyAuth, generate_api_key, APIKeyInfo
+from api.device_config import DeviceConfigError
 import pytest
 
 pytestmark = pytest.mark.req("REQ-SEC-001")
@@ -40,6 +44,7 @@ class TestAPIKeyAuth(unittest.TestCase):
         os.environ.pop('MIA_API_KEY', None)
         os.environ.pop('MIA_API_KEYS', None)
         os.environ.pop('MIA_AUTH_DISABLED', None)
+        os.environ.pop('CREDENTIALS_DIRECTORY', None)
         
         self.auth = APIKeyAuth()
     
@@ -139,6 +144,7 @@ class TestAPIKeyAuthEnvironment(unittest.TestCase):
         os.environ.pop('MIA_API_KEY', None)
         os.environ.pop('MIA_API_KEYS', None)
         os.environ.pop('MIA_AUTH_DISABLED', None)
+        os.environ.pop('CREDENTIALS_DIRECTORY', None)
     
     def test_load_master_key_from_env(self):
         """Test loading master key from environment"""
@@ -172,6 +178,28 @@ class TestAPIKeyAuthEnvironment(unittest.TestCase):
         info = auth.verify('any_random_key')
         self.assertIsNotNone(info)
         self.assertIn("admin", info.scopes)
+
+    @pytest.mark.req("REQ-ONB-013")
+    def test_load_master_key_from_systemd_device_config_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credential = Path(directory) / "device-config"
+            credential.write_text(json.dumps({"version": 1, "auth": {"api_key": "credential-key-123"}}))
+            os.environ["CREDENTIALS_DIRECTORY"] = directory
+
+            auth = APIKeyAuth()
+
+            info = auth.verify("credential-key-123")
+            self.assertIsNotNone(info)
+            self.assertEqual(info.name, "Master API Key")
+
+    @pytest.mark.req("REQ-ONB-013")
+    def test_malformed_systemd_credential_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "device-config").write_text("not-json")
+            os.environ["CREDENTIALS_DIRECTORY"] = directory
+
+            with self.assertRaises(DeviceConfigError):
+                APIKeyAuth()
 
 
 class TestAPIKeyInfo(unittest.TestCase):

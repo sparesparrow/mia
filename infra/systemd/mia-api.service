@@ -9,6 +9,8 @@ User=mia
 Group=mia
 WorkingDirectory=/opt/mia/apps/rpi-backend/py-api
 EnvironmentFile=-/etc/mia/environment
+# Missing credentials are optional for legacy installs; the composer writes /etc/credstore/device-config atomically.
+LoadCredential=device-config
 ExecStart=/bin/bash -c 'exec "$${MIA_PYTHON:-/usr/local/bin/mia-python}" -m uvicorn api.main:app --host 0.0.0.0 --port 8000'
 Restart=always
 RestartSec=10

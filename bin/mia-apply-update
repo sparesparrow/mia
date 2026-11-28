@@ -48,6 +48,8 @@ from pathlib import Path
 DEFAULT_UPDATE_DIR = "/var/lib/mia/update"
 DEFAULT_CONFIG_D = "/etc/mia/config.d"
 DEFAULT_INSTALL_DIR = "/opt/mia"
+DEFAULT_BOOTSTRAP_MARKER = "/etc/mia/bootstrap-ready"
+DEFAULT_DEVICE_CONFIG_COMPOSER = "/opt/mia/bin/mia-compose-device-config"
 CONFIG_FILE = "50-phone.json"
 DEPLOY_SCRIPT = "tools/scripts/deploy-raspberry-pi.sh"
 SCHEMA_FILE = "schemas/json/mia-user-config.schema.json"
@@ -375,21 +377,39 @@ def verify_package(parts: dict[str, Path], workdir: Path) -> tuple[dict, Path, d
 # --- apply ------------------------------------------------------------------------------------------------------
 
 
-def check_requirements(tree: Path, install_dir: Path) -> None:
+def check_requirements(tree: Path, install_dir: Path, *, first_install: bool = False) -> bool:
+    """Return whether this Pi already has the package dependencies for the release.
+
+    A prepared vehicle-bootstrap image can have the venv and matching requirements without having any MIA
+    application code. A fresh install with missing or different requirements runs the full deploy; an ordinary
+    update must match exactly and must have its venv.
+    """
     installed = install_dir / REQUIREMENTS_FILE
     if not installed.is_file():
-        raise Fail("requirements", f"{installed} not found: this Pi has no install to update (run the one-time install)")
-    if sha256_file(installed) != sha256_file(tree / REQUIREMENTS_FILE):
+        if first_install:
+            return False
+        raise Fail("requirements", f"{installed} not found: this Pi has no install to update")
+    matches = sha256_file(installed) == sha256_file(tree / REQUIREMENTS_FILE)
+    venv_ready = (install_dir / "venv" / "bin" / "python").is_file()
+    if first_install:
+        return matches and venv_ready
+    if not matches:
         raise Fail("requirements", "the Python requirements changed: run the full install on the Pi once, then update")
+    if not venv_ready:
+        raise Fail("requirements", f"{install_dir / 'venv' / 'bin' / 'python'} is missing")
+    return True
 
 
-def run_deploy(tree: Path) -> None:
+def run_deploy(tree: Path, *, skip_packages: bool) -> None:
     script = tree / DEPLOY_SCRIPT
     # An argument list, no shell. stdin answers the script's "not a Raspberry Pi, continue?" prompt only; on a Pi
     # the prompt never appears. The script's stdout goes to our stderr so that stdout stays one JSON line.
     try:
+        command = ["bash", str(script)]
+        if skip_packages:
+            command.append("--skip-packages")
         completed = subprocess.run(
-            ["bash", str(script), "--skip-packages"],
+            command,
             input=b"y\n",
             stdout=sys.stderr,
             stderr=sys.stderr,
@@ -403,7 +423,7 @@ def run_deploy(tree: Path) -> None:
 
 
 def restart_units() -> None:
-    if os.environ.get("MIA_NO_RESTART"):
+    if os.environ.get("MIA_NO_RESTART") or os.environ.get("MIA_DEFER_RESTART"):
         return
     try:
         completed = subprocess.run(["systemctl", "restart", *CORE_UNITS], stdout=sys.stderr, stderr=sys.stderr, check=False)
@@ -426,16 +446,35 @@ def write_config(config_json: Path, config_d: Path) -> None:
         raise Fail("config_write", f"cannot write {config_d / CONFIG_FILE}: {exc.__class__.__name__}") from None
 
 
+def compose_device_config() -> None:
+    composer = os.environ.get("MIA_DEVICE_CONFIG_COMPOSER", DEFAULT_DEVICE_CONFIG_COMPOSER)
+    try:
+        completed = subprocess.run([composer], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=sys.stderr, check=False, shell=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Fail("device_config", f"cannot compose device config: {exc.__class__.__name__}") from None
+    if completed.returncode != 0:
+        raise Fail("device_config", "device config validation or composition failed")
+
+
 def activate(update_dir: Path, pkg_dir: Path, tree: Path, config_d: Path, install_dir: Path) -> None:
-    check_requirements(tree, install_dir)
-    run_deploy(tree)
-    write_config(pkg_dir / "config.json", config_d)
-    restart_units()
     current, previous = update_dir / "current", update_dir / "previous"
+    bootstrap_marker = Path(os.environ.get("MIA_BOOTSTRAP_MARKER", DEFAULT_BOOTSTRAP_MARKER))
+    first_install = not current.exists() and bootstrap_marker.is_file() and not bootstrap_marker.is_symlink()
+    requirements_file = install_dir / REQUIREMENTS_FILE
+    if not current.exists() and not first_install and not requirements_file.is_file():
+        raise Fail("bootstrap", "this Pi is not prepared for a phone-led first install")
+    dependencies_ready = check_requirements(tree, install_dir, first_install=first_install)
+    run_deploy(tree, skip_packages=dependencies_ready)
+    write_config(pkg_dir / "config.json", config_d)
+    compose_device_config()
+    restart_units()
     shutil.rmtree(previous, ignore_errors=True)
     if current.exists():
         os.replace(current, previous)
     os.replace(pkg_dir, current)
+    if first_install and not os.environ.get("MIA_DEFER_BOOTSTRAP_MARKER_CLEAR"):
+        bootstrap_marker.unlink(missing_ok=True)
 
 
 def apply_from_stdin(update_dir: Path, config_d: Path, install_dir: Path) -> dict:
@@ -475,8 +514,9 @@ def rollback(update_dir: Path, config_d: Path, install_dir: Path) -> dict:
         swapped = update_dir / "swap"
         shutil.rmtree(swapped, ignore_errors=True)
         check_requirements(tree, install_dir)
-        run_deploy(tree)
+        run_deploy(tree, skip_packages=True)
         write_config(previous / "config.json", config_d)
+        compose_device_config()
         restart_units()
         if current.exists():
             os.replace(current, swapped)

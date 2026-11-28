@@ -10,10 +10,12 @@
 #   checked with visudo -cf before it is put in place;
 # - a small AuthorizedKeysCommand helper (root-owned, mode 755) that echoes the key the client offers (`%t %k`) with
 #   the options restrict,command="sudo /opt/mia/bin/mia-enroll" for any ed25519 or ECDSA key and nothing else. SSH
-#   itself does not authorize anything here: the server-signed grant that mia-enroll verifies does. Without a valid
-#   grant the command changes nothing;
-# - /etc/ssh/sshd_config.d/mia-enroll.conf: one `Match User mia-enroll` block; every other line is indented under it
-#   so no other user is affected. The block adds no general shell, tty or forwarding.
+#   itself does not authorize anything here: the server-signed grant that mia-enroll verifies does. After a valid
+#   grant is staged, the helper narrows access to that phone key until grant expiry;
+# - the user `mia-bootstrap`: a separate locked account that can only invoke the one-package bootstrap updater. Its
+#   root-owned key file is written after a grant and removed after the updater succeeds;
+# - /etc/ssh/sshd_config.d/mia-enroll.conf and mia-bootstrap.conf: isolated `Match User` blocks; neither adds a general
+#   shell, tty or forwarding.
 #
 # The image must also carry /opt/mia/bin/mia-enroll and mia-update-pair, /etc/mia/allowed_signers (the server's
 # grant-signer key) and the SSH host keys; the host keys must not be regenerated on first boot (ADR-0025).
@@ -25,14 +27,26 @@ SUDOERS_FILE="${MIA_ENROLL_SUDOERS_FILE:-/etc/sudoers.d/mia-enroll}"
 SSHD_DROPIN="${MIA_ENROLL_SSHD_DROPIN:-/etc/ssh/sshd_config.d/mia-enroll.conf}"
 KEYS_CMD="${MIA_ENROLL_KEYS_CMD:-/usr/local/sbin/mia-enroll-authkeys}"
 TOOL="${MIA_ENROLL_TOOL:-/opt/mia/bin/mia-enroll}"
+ENROLL_ALLOWED_KEYS="${MIA_ENROLL_ALLOWED_KEYS:-/etc/mia/enroll_authorized_keys}"
+BOOTSTRAP_USER="${MIA_BOOTSTRAP_USER:-mia-bootstrap}"
+BOOTSTRAP_SUDOERS="${MIA_BOOTSTRAP_SUDOERS_FILE:-/etc/sudoers.d/mia-bootstrap}"
+BOOTSTRAP_SSHD_DROPIN="${MIA_BOOTSTRAP_SSHD_DROPIN:-/etc/ssh/sshd_config.d/mia-bootstrap.conf}"
+BOOTSTRAP_KEYS_FILE="${MIA_BOOTSTRAP_AUTHORIZED_KEYS:-/etc/mia/bootstrap_authorized_keys}"
+BOOTSTRAP_TOOL="${MIA_BOOTSTRAP_TOOL:-/opt/mia/bin/mia-apply-bootstrap}"
+PROMOTE_USER="${MIA_PROMOTE_USER:-mia-promote}"
+PROMOTE_SUDOERS="${MIA_PROMOTE_SUDOERS_FILE:-/etc/sudoers.d/mia-promote}"
+PROMOTE_SSHD_DROPIN="${MIA_PROMOTE_SSHD_DROPIN:-/etc/ssh/sshd_config.d/mia-promote.conf}"
+PROMOTE_KEYS_FILE="${MIA_PROMOTE_AUTHORIZED_KEYS:-/etc/mia/promote_authorized_keys}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if ! id "$ENROLL_USER" >/dev/null 2>&1; then
-    useradd -r -m -s /bin/sh "$ENROLL_USER"
-fi
-passwd -l "$ENROLL_USER" >/dev/null 2>&1 || true
+for user in "$ENROLL_USER" "$BOOTSTRAP_USER" "$PROMOTE_USER"; do
+    if ! id "$user" >/dev/null 2>&1; then
+        useradd -r -m -s /bin/sh "$user"
+    fi
+    passwd -l "$user" >/dev/null 2>&1 || true
+done
 
 # env_reset for the tool, like the one-command rule of install-update-access.sh: sudo drops the caller's environment, so
 # the SSH user cannot set the MIA_* test overrides of mia-enroll.
@@ -42,6 +56,27 @@ passwd -l "$ENROLL_USER" >/dev/null 2>&1 || true
 } > "$work/sudoers"
 visudo -cf "$work/sudoers"
 install -m 440 "$work/sudoers" "$SUDOERS_FILE"
+
+{
+    printf 'Defaults!%s env_reset\n' "$BOOTSTRAP_TOOL"
+    printf '%s ALL=(root) NOPASSWD: %s ""\n' "$BOOTSTRAP_USER" "$BOOTSTRAP_TOOL"
+} > "$work/bootstrap-sudoers"
+visudo -cf "$work/bootstrap-sudoers"
+install -m 440 "$work/bootstrap-sudoers" "$BOOTSTRAP_SUDOERS"
+
+{
+    printf 'Defaults!%s env_reset\n' "$TOOL"
+    # sshd sets SSH_CONNECTION from the authenticated socket; promotion uses its peer IP to look up the Pi-side DHCP lease.
+    printf 'Defaults!%s env_keep += "SSH_CONNECTION"\n' "$TOOL"
+    printf '%s ALL=(root) NOPASSWD: %s --promote\n' "$PROMOTE_USER" "$TOOL"
+} > "$work/promote-sudoers"
+visudo -cf "$work/promote-sudoers"
+install -m 440 "$work/promote-sudoers" "$PROMOTE_SUDOERS"
+
+mkdir -p "$(dirname "$ENROLL_ALLOWED_KEYS")" "$(dirname "$BOOTSTRAP_KEYS_FILE")" "$(dirname "$PROMOTE_KEYS_FILE")"
+touch "$ENROLL_ALLOWED_KEYS" "$BOOTSTRAP_KEYS_FILE" "$PROMOTE_KEYS_FILE"
+chown root:root "$ENROLL_ALLOWED_KEYS" "$BOOTSTRAP_KEYS_FILE" "$PROMOTE_KEYS_FILE"
+chmod 644 "$ENROLL_ALLOWED_KEYS" "$BOOTSTRAP_KEYS_FILE" "$PROMOTE_KEYS_FILE"
 
 # The helper reads only sshd's %t (key type) and %k (base64 key), checks both and prints one authorized_keys line.
 cat > "$work/authkeys" <<HELPER
@@ -54,6 +89,15 @@ esac
 case "\$2" in
     ""|*[!A-Za-z0-9+/=]*) exit 0 ;;
 esac
+if [ -s "$ENROLL_ALLOWED_KEYS" ]; then
+    read -r expiry allowed_type allowed_body < "$ENROLL_ALLOWED_KEYS" || exit 0
+    case "\$expiry" in ""|*[!0-9]*) exit 0 ;; esac
+    now=\$(date +%s) || exit 0
+    case "\$now" in ""|*[!0-9]*) exit 0 ;; esac
+    if [ "\$now" -lt "\$expiry" ] && { [ "\$allowed_type" != "\$1" ] || [ "\$allowed_body" != "\$2" ]; }; then
+        exit 0
+    fi
+fi
 printf 'restrict,command="sudo $TOOL",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-user-rc %s %s\n' "\$1" "\$2"
 HELPER
 mkdir -p "$(dirname "$KEYS_CMD")"
@@ -79,6 +123,40 @@ Match User $ENROLL_USER
 CONF
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 install -m 644 "$work/sshd.conf" "$SSHD_DROPIN"
+
+cat > "$work/bootstrap-sshd.conf" <<CONF
+# One-action first install (ADR-0025): the only accepted key is written to a root-owned file after grant validation.
+Match User $BOOTSTRAP_USER
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand /bin/cat $BOOTSTRAP_KEYS_FILE
+    AuthorizedKeysCommandUser nobody
+    PubkeyAcceptedAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521
+    ForceCommand /usr/bin/sudo $BOOTSTRAP_TOOL
+    PermitUserRC no
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PermitTTY no
+    AllowTcpForwarding no
+    X11Forwarding no
+    AllowAgentForwarding no
+CONF
+install -m 644 "$work/bootstrap-sshd.conf" "$BOOTSTRAP_SSHD_DROPIN"
+
+cat > "$work/promote-sshd.conf" <<CONF
+# Only the staged phone public key is written here, after a successful one-time install.
+Match User $PROMOTE_USER
+    AuthorizedKeysFile $PROMOTE_KEYS_FILE
+    AuthorizedKeysCommand none
+    ForceCommand /usr/bin/sudo $TOOL --promote
+    PermitUserRC no
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PermitTTY no
+    AllowTcpForwarding no
+    X11Forwarding no
+    AllowAgentForwarding no
+CONF
+install -m 644 "$work/promote-sshd.conf" "$PROMOTE_SSHD_DROPIN"
 if command -v sshd >/dev/null 2>&1; then sshd -t; fi
 
-echo "Done. Reload sshd (systemctl reload ssh). A phone can now enroll with: ssh mia-enroll@<pi> < request.json"
+echo "Done. Reload sshd (systemctl reload ssh). Enrollment is grant-checked; bootstrap install access expires and is removed after one successful package."

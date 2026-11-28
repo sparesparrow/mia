@@ -18,8 +18,17 @@ import os
 import sys
 import yaml
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+# Configure logging from the root-composed service credential, without emitting any credential fields.
+from api.device_config import load_device_config
+
+DEVICE_CONFIG = load_device_config()
+_SETTINGS = DEVICE_CONFIG.get("settings", {})
+_LOGGING_SETTINGS = _SETTINGS.get("logging", {}) if isinstance(_SETTINGS, dict) else {}
+_LOG_LEVEL = _LOGGING_SETTINGS.get("level", "info") if isinstance(_LOGGING_SETTINGS, dict) else "info"
+if not isinstance(_LOG_LEVEL, str):
+    _LOG_LEVEL = "info"
+_LOG_LEVELS = {"error": logging.ERROR, "warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
+logging.basicConfig(level=_LOG_LEVELS.get(_LOG_LEVEL, logging.INFO))
 logger = logging.getLogger(__name__)
 
 # apps/rpi-backend (for the shared package) and the generated FlatBuffers
@@ -544,7 +553,8 @@ async def root():
         "version": "1.0.0",
         "status": "running",
         "auth": auth_status,
-        "registry": "enabled" if REGISTRY_AVAILABLE else "disabled"
+        "registry": "enabled" if REGISTRY_AVAILABLE else "disabled",
+        "device_name": _SETTINGS.get("device_name") if isinstance(_SETTINGS, dict) else None,
     }
 
 

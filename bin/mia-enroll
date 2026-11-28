@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Enroll a phone on the Pi from a server-signed grant (ADR-0025, REQ-ONB-001..005). Root only, via sudo.
+"""Stage and finalize phone onboarding from a server-signed grant (ADR-0025). Root only, via sudo.
 
-    sudo /opt/mia/bin/mia-enroll < request.json      the forced command of the `mia-enroll` SSH user
+    sudo /opt/mia/bin/mia-enroll < stage.json       the forced command of the `mia-enroll` SSH user
+    sudo /opt/mia/bin/mia-enroll --promote
 
-stdin is one JSON line {"grant": <the signed JSON text>, "signature": <armored SSH signature>, "phone_public_key":
-<one OpenSSH public key line>}. The last line on stdout is {"ok", "step", "error"} (same convention as
-mia-apply-update); exit code 0 means enrolled. Nothing changes on the Pi unless every check passes:
+The stage request is one JSON line {"grant": <the signed JSON text>, "signature": <armored SSH signature>,
+"phone_public_key": <one OpenSSH public key line>}. It records a short-lived pending enrollment and temporarily
+authorizes the key for one first install, but does not grant persistent update access. `promote` is accepted only for
+the matching SSH key while an installed enrollment is pending; it moves that key to the durable update list after the
+phone has completed its system pairing steps. The last stdout line is {"ok", "step", "error"} (same convention as
+mia-apply-update).
+
+Nothing changes on the Pi unless every grant check passes:
 
 1. `ssh-keygen -Y verify -n mia-grant` against allowed_signers (baked into the image), on the exact grant bytes;
 2. every required claim present with the right type (schemas/json/mia-grant.schema.json; unknown claims ignored);
@@ -13,18 +19,18 @@ mia-apply-update); exit code 0 means enrolled. Nothing changes on the Pi unless 
 4. device_fp equals this Pi's own identity fingerprint, phone_fp equals the fingerprint of phone_public_key;
 5. jti not seen before (persisted in $MIA_ENROLL_DIR/seen_jti).
 
-Then, under one lock and in this order: the jti is recorded (fail closed: if anything later fails the grant stays
-burned and the phone asks for a new one), the phone key is registered through bin/mia-update-pair (label phone-<12 hex
-of the SHA-256 of the key blob>), MIA_API_KEY (secrets.token_urlsafe(32)) is appended to the environment file unless a
-non-empty one is set (an empty `MIA_API_KEY=` counts as absent; existing lines are never rewritten, the later line wins
-in a systemd EnvironmentFile; the key is never printed), and {account_id, plan, entitlement_exp} go to
-$MIA_CONFIG_D/60-billing.json. jti must match ^[A-Za-z0-9._:-]{1,128}$ (one per line in seen_jti). Any unexpected
-exception still ends in the JSON line with step "internal" and no exception text.
+Then, under one lock and in this order: the jti is recorded; a root-only pending state is written; the same public key
+is placed in the one-action `mia-bootstrap` key list with an expiry no later than the grant; and the world-readable
+`mia-enroll` allowlist is narrowed to that key until grant expiry. `mia-apply-bootstrap` removes the install key after
+the package is applied. `promote` adds the key to bin/mia-update-pair, records the phone, creates MIA_API_KEY if absent,
+and writes {account_id, plan, entitlement_exp} to $MIA_CONFIG_D/60-billing.json. jti must match ^[A-Za-z0-9._:-]{1,128}$
+(one per line in seen_jti). Any unexpected exception still ends in the JSON line with step "internal" and no exception text.
 
 Overrides (sudo resets the environment, so the SSH user cannot set them): MIA_ALLOWED_SIGNERS, MIA_DEVICE_PUB (the
-Pi's identity public key, default the ed25519 SSH host key), MIA_ENROLL_DIR, MIA_ENV_FILE, MIA_CONFIG_D,
-MIA_PAIR_TOOL, MIA_AUTHORIZED_KEYS (read by mia-update-pair), MIA_REGISTRY_TOOL and MIA_PHONES_FILE (the phone
-registry, bin/mia-phone-registry), MIA_PAIRING_WINDOW (default /run/mia-enroll/pairing-window), and for tests MIA_ENROLL_NOW, MIA_ENROLL_SKIP_CHOWN.
+Pi's identity public key, default the ed25519 SSH host key), MIA_ENROLL_DIR, MIA_ENROLL_ALLOWED_KEYS,
+MIA_BOOTSTRAP_AUTHORIZED_KEYS, MIA_PROMOTE_AUTHORIZED_KEYS, MIA_ENV_FILE, MIA_CONFIG_D, MIA_PAIR_TOOL, MIA_AUTHORIZED_KEYS (read by
+mia-update-pair), MIA_REGISTRY_TOOL and MIA_PHONES_FILE (the phone registry, bin/mia-phone-registry), and for tests
+MIA_ENROLL_NOW, MIA_ENROLL_SKIP_CHOWN.
 Python standard library only.
 
 Root boundary (ADR-0025): the state (seen_jti, lock, phones.json) lives in /var/lib/mia-enroll, root:root 0700, and the
@@ -34,12 +40,10 @@ os.makedirs, then opened with O_NOFOLLOW and refused unless it is a real directo
 skipped only when the MIA_* override points elsewhere, i.e. in tests). Temp files get their mode through os.fchmod on
 the descriptor before anything is written; the lock is opened with O_NOFOLLOW.
 
-After the phone key is paired, the phone is recorded in the registry by key fingerprint (REQ-ONB-007; the optional
-stdin field `phone_mac` is stored only if it is a valid MAC, for a DHCP reservation, never as authentication; bonded
-is false until the Bluetooth bond exists). When everything succeeded, the Bluetooth pairing window is opened: the file
-$MIA_PAIRING_WINDOW holds the Unix time it expires, 120 s from now; infra/systemd/mia-bt-agent.service makes the Pi
-discoverable and pairable only until then (REQ-ONB-006). A registry or window failure never undoes the pairing; it
-is reported as a "warning" field in the final JSON line (absent when there is nothing to warn about).
+`mia-apply-bootstrap` opens the 120-second Bluetooth window only after the first package is installed. After the Android
+system pairing steps succeed, the phone calls `promote`; the Pi records the update key and billing fields only then.
+Phone MAC is not accepted as identity and is not stored from a client assertion; it will be recorded from a confirmed
+Pi-side DHCP lease in the radio-handoff step (REQ-ONB-007).
 """
 
 import base64
@@ -51,6 +55,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -64,6 +69,10 @@ DEFAULT_ENROLL_DIR = "/var/lib/mia-enroll"  # root:root 0700; never the mia serv
 DEFAULT_ENV_FILE = "/etc/mia/environment"
 DEFAULT_CONFIG_D = "/etc/mia/config.d"
 DEFAULT_PAIRING_WINDOW = "/run/mia-enroll/pairing-window"  # dir root:root 0755: mia may read, not create
+DEFAULT_ENROLL_ALLOWED_KEYS = "/etc/mia/enroll_authorized_keys"  # public key + expiry, read by sshd's nobody helper
+DEFAULT_BOOTSTRAP_AUTHORIZED_KEYS = "/etc/mia/bootstrap_authorized_keys"  # temporary key for mia-bootstrap only
+DEFAULT_PROMOTE_AUTHORIZED_KEYS = "/etc/mia/promote_authorized_keys"  # only staged phone key, separate SSH account
+BOOTSTRAP_WINDOW_SECONDS = 15 * 60
 PAIRING_WINDOW_SECONDS = 120
 NAMESPACE = "mia-grant"
 SIGNER_IDENTITY = "mia-auth-server"  # the principal in allowed_signers: <principal> namespaces="mia-grant" <key>
@@ -217,6 +226,7 @@ def ensure_api_key(env_file: Path) -> bool:
     existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
     values = [m.group(1).strip().strip("\"'").strip() for m in map(KEY_LINE_RE.match, existing.splitlines()) if m]
     if values and values[-1]:
+        os.chmod(env_file, 0o600)
         return False
     env_file.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(env_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
@@ -228,6 +238,23 @@ def ensure_api_key(env_file: Path) -> bool:
     return True
 
 
+def compose_device_config(env: dict, *, require_pairing: bool = False) -> None:
+    """Compose the protected service credential before promotion becomes durable."""
+    command = env.get("MIA_DEVICE_CONFIG_COMPOSER", "/opt/mia/bin/mia-compose-device-config")
+    args = [command]
+    if require_pairing:
+        args.append("--require-pairing")
+    child_env = os.environ.copy()
+    child_env.update(env)
+    try:
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              check=False, shell=False, timeout=30, env=child_env)
+    except (OSError, subprocess.SubprocessError):
+        raise GrantError("device configuration could not be composed") from None
+    if done.returncode != 0:
+        raise GrantError("device configuration could not be composed")
+
+
 def _read_request(stream) -> dict:
     raw = stream.read(MAX_INPUT + 1)
     if len(raw) > MAX_INPUT:
@@ -236,28 +263,143 @@ def _read_request(stream) -> dict:
         req = json.loads(raw.strip().splitlines()[0] if raw.strip() else "")
     except (ValueError, IndexError):
         raise ValueError("request is not one JSON line") from None
-    if not isinstance(req, dict) or not all(isinstance(req.get(k), str) and req[k] for k in
-                                            ("grant", "signature", "phone_public_key")):
-        raise ValueError("request needs grant, signature and phone_public_key")
+    if not isinstance(req, dict):
+        raise ValueError("request is not an object")
+    if req.get("action", "stage") != "stage":
+        raise ValueError("unsupported enrollment action")
+    if not all(isinstance(req.get(k), str) and req[k] for k in ("grant", "signature", "phone_public_key")):
+        raise ValueError("stage request needs grant, signature and phone_public_key")
+    req["action"] = "stage"
     return req
 
 
-def enroll(req: dict) -> list:
-    """Enroll the phone; returns warnings (strings) for follow-up steps that failed without undoing the pairing."""
+def _pending_state(path: Path) -> dict | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise GrantError("pending enrollment state cannot be opened") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 and "MIA_ENROLL_DIR" not in os.environ:
+            raise GrantError("pending enrollment state is not a root-owned regular file")
+        if info.st_size > 65536:
+            raise GrantError("pending enrollment state is too large")
+        raw = os.read(fd, 65537)
+    finally:
+        os.close(fd)
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, ValueError):
+        raise GrantError("pending enrollment state is invalid") from None
+    if not isinstance(value, dict):
+        raise GrantError("pending enrollment state is invalid")
+    return value
+
+
+def _write_enroll_key_allowlist(path: Path, key_type: str, body: str, expires: int) -> None:
+    _atomic_write(path, f"{expires} {key_type} {body}\n", 0o644)
+
+
+def _write_bootstrap_authorized_key(path: Path, key_type: str, body: str, label: str) -> None:
+    _atomic_write(path, f"restrict {key_type} {body} mia-bootstrap:{label}\n", 0o644)
+
+
+def _write_promote_authorized_key(path: Path, key_type: str, body: str, label: str) -> None:
+    _atomic_write(path, f'restrict,command="/usr/bin/sudo /opt/mia/bin/mia-enroll --promote" '
+                        f"{key_type} {body} mia-promote:{label}\n", 0o644)
+
+
+def _remove_file(path: Path) -> None:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise GrantError(f"refusing to remove non-regular file: {path.name}")
+    path.unlink()
+
+
+def _read_pairing_data(env: dict) -> dict | None:
+    config_d = Path(env.get("MIA_CONFIG_D", DEFAULT_CONFIG_D))
+    try:
+        config = json.loads((config_d / "50-phone.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    network = config.get("network") if isinstance(config, dict) else None
+    if not isinstance(network, dict) or network.get("mia_car_hotspot") is not True:
+        return None
+    psk_path = Path(env.get("MIA_HOTSPOT_PSK_FILE", "/etc/mia/hotspot.psk"))
+    try:
+        fd = os.open(psk_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or
+                (info.st_uid != 0 and "MIA_HOTSPOT_PSK_FILE" not in env)):
+            return None
+        password = os.read(fd, 256).decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+    if len(password) not in range(8, 64):
+        return None
+    binary = env.get("MIA_BLUETOOTHCTL", "bluetoothctl")
+    try:
+        done = subprocess.run([binary, "show"], capture_output=True, text=True, check=False,
+                              shell=False, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"(?m)^\s*Controller\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\b", done.stdout)
+    if done.returncode != 0 or not match:
+        return None
+    host = env.get("MIA_HOTSPOT_HOST", "192.168.4.1")
+    address = env.get("MIA_HOTSPOT_ADDRESS", "192.168.4.1/24").split("/", 1)[0]
+    return {"bluetooth_address": match.group(1).upper(), "wifi_ssid": env.get("MIA_HOTSPOT_SSID", "MIA-Car"),
+            "wifi_password": password, "wifi_host": host or address}
+
+
+def _refresh_pairing_window(env: dict, now: int) -> bool:
+    path = Path(env.get("MIA_PAIRING_WINDOW", DEFAULT_PAIRING_WINDOW))
+    try:
+        existing = int(path.read_text(encoding="ascii").strip()) if path.is_file() else 0
+    except (OSError, UnicodeDecodeError, ValueError):
+        existing = 0
+    if existing > now:
+        return True
+    try:
+        ensure_dir(path.parent, 0o755, None if "MIA_PAIRING_WINDOW" in env else 0)
+        _atomic_write(path, f"{now + PAIRING_WINDOW_SECONDS}\n", 0o644)
+        result = subprocess.run([env.get("MIA_SYSTEMCTL", "systemctl"), "restart", "mia-bt-agent.service"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                check=False, shell=False, timeout=30)
+        return result.returncode == 0
+    except (OSError, GrantError, subprocess.SubprocessError):
+        return False
+
+
+def stage(req: dict) -> tuple[str, list]:
+    """Validate a grant and stage temporary install access; returns `staged`, `installed`, or `promoted`."""
     env = os.environ
     state = Path(env.get("MIA_ENROLL_DIR", DEFAULT_ENROLL_DIR))
     pair_tool = Path(env.get("MIA_PAIR_TOOL", str(Path(__file__).resolve().with_name("mia-update-pair"))))
     now = int(env["MIA_ENROLL_NOW"]) if "MIA_ENROLL_NOW" in env else int(time.time())
+    pending_path = state / "pending.json"
+    bootstrap_keys = Path(env.get("MIA_BOOTSTRAP_AUTHORIZED_KEYS", DEFAULT_BOOTSTRAP_AUTHORIZED_KEYS))
+    promote_keys = Path(env.get("MIA_PROMOTE_AUTHORIZED_KEYS", DEFAULT_PROMOTE_AUTHORIZED_KEYS))
+    enroll_keys = Path(env.get("MIA_ENROLL_ALLOWED_KEYS", DEFAULT_ENROLL_ALLOWED_KEYS))
     pair = _load_pair(pair_tool)
     if env.get("MIA_ENROLL_SKIP_CHOWN") == "1":
         pair._chown_root = lambda path: None
     try:
-        _, body = pair.parse_public_key(req["phone_public_key"])
+        req_key_type, body = pair.parse_public_key(req["phone_public_key"])
     except pair.PairError as exc:
         raise GrantError(f"phone key refused: {exc}") from None
     phone_fp = pair.fingerprint(body)
     device_fp = _fingerprint_of(Path(env.get("MIA_DEVICE_PUB", DEFAULT_DEVICE_PUB)))
-    warnings = []
     ensure_dir(state, 0o700, None if "MIA_ENROLL_DIR" in env else 0)
     seen_file = state / "seen_jti"
     try:
@@ -267,35 +409,200 @@ def enroll(req: dict) -> list:
     with os.fdopen(lock_fd, "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         seen = set(seen_file.read_text(encoding="utf-8").splitlines()) if seen_file.exists() else set()
+        pending = _pending_state(pending_path)
+        same_phone = bool(pending and pending.get("phone_fp") == phone_fp and pending.get("device_fp") == device_fp)
+        if pending and not same_phone and pending.get("phase") in ("awaiting_install", "installed"):
+            if now < int(pending.get("grant_exp", 0)):
+                raise GrantError("another phone onboarding is in progress")
         claims = verify_grant(req["grant"].encode("utf-8"), req["signature"].encode("utf-8"),
                               Path(env.get("MIA_ALLOWED_SIGNERS", DEFAULT_ALLOWED_SIGNERS)), device_fp, phone_fp, now, seen)
-        # Fail closed: the grant is burned before anything else changes, so a failed enrollment needs a new grant.
-        _atomic_write(seen_file, "".join(f"{j}\n" for j in sorted(seen | {claims.jti})), 0o600)
+
+        if same_phone and pending.get("phase") == "promoted":
+            if claims.jti not in seen:
+                seen.add(claims.jti)
+                _atomic_write(seen_file, "".join(f"{j}\n" for j in sorted(seen)), 0o600)
+            return "promoted", []
+
+        marker = Path(env.get("MIA_BOOTSTRAP_MARKER", "/etc/mia/bootstrap-ready"))
+        if not same_phone and (not marker.is_file() or marker.is_symlink()):
+            raise GrantError("Pi is not prepared for a phone-led first install")
+        if same_phone and pending.get("phase") == "installed":
+            phase = "installed"
+        else:
+            phase = "awaiting_install"
+
+        # Burn this grant before creating any SSH authorization; retries request a fresh grant.
+        seen.add(claims.jti)
+        _atomic_write(seen_file, "".join(f"{j}\n" for j in sorted(seen)), 0o600)
+        pending_value = {
+            "version": 1,
+            "phase": phase,
+            "jti": claims.jti,
+            "grant_exp": claims.exp,
+            "bootstrap_exp": min(claims.exp, now + BOOTSTRAP_WINDOW_SECONDS),
+            "account_id": claims.account_id,
+            "plan": claims.plan,
+            "entitlement_exp": claims.entitlement_exp,
+            "device_fp": device_fp,
+            "phone_fp": phone_fp,
+            "phone_public_key": req["phone_public_key"].strip(),
+        }
+        _atomic_write(pending_path, json.dumps(pending_value, sort_keys=True) + "\n", 0o600)
+        _write_enroll_key_allowlist(enroll_keys, req_key_type, body, claims.exp)
+        if phase == "awaiting_install":
+            _write_bootstrap_authorized_key(bootstrap_keys, req_key_type, body, phone_label(body))
+        else:
+            _write_promote_authorized_key(promote_keys, req_key_type, body, phone_label(body))
+        warnings = []
+        if phase == "installed" and not _refresh_pairing_window(env, now):
+            warnings.append("Bluetooth pairing window could not be reopened")
+        return phase, warnings
+
+
+def _read_promote_request(stream) -> dict:
+    raw = stream.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise ValueError("request too large")
+    try:
+        value = json.loads(raw.strip().splitlines()[0] if raw.strip() else "")
+    except (ValueError, IndexError):
+        raise ValueError("promotion request is not one JSON line") from None
+    if not isinstance(value, dict) or set(value) != {"bonded"} or value.get("bonded") is not True:
+        raise ValueError("promotion requires a confirmed Bluetooth bond")
+    return value
+
+
+def _authenticated_lease_mac(env: dict) -> str:
+    connection = env.get("SSH_CONNECTION", "").split()
+    if len(connection) != 4 or not re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", connection[0]):
+        return ""
+    remote_ip = connection[0]
+    lease_file = Path(env.get("MIA_HOTSPOT_LEASES", "/var/lib/NetworkManager/dnsmasq-wlan0.leases"))
+    try:
+        lines = lease_file.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3 or fields[2] != remote_ip:
+            continue
+        mac = fields[1].lower()
+        if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+            return mac
+    return ""
+
+
+def promote(req: dict) -> list:
+    """Promote the pending phone key to persistent update access after installation and pairing."""
+    env = os.environ
+    state = Path(env.get("MIA_ENROLL_DIR", DEFAULT_ENROLL_DIR))
+    now = int(env["MIA_ENROLL_NOW"]) if "MIA_ENROLL_NOW" in env else int(time.time())
+    pair_tool = Path(env.get("MIA_PAIR_TOOL", str(Path(__file__).resolve().with_name("mia-update-pair"))))
+    pair = _load_pair(pair_tool)
+    if env.get("MIA_ENROLL_SKIP_CHOWN") == "1":
+        pair._chown_root = lambda path: None
+    ensure_dir(state, 0o700, None if "MIA_ENROLL_DIR" in env else 0)
+    pending_path = state / "pending.json"
+    try:
+        lock_fd = os.open(state / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise GrantError("enrollment lock is unavailable") from None
+    with os.fdopen(lock_fd, "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pending = _pending_state(pending_path)
+        if not pending:
+            raise GrantError("no phone onboarding is pending")
+        if pending.get("phase") == "promoted":
+            return []
+        if pending.get("phase") != "installed":
+            raise GrantError("the first install has not completed")
+        if req.get("bonded") is not True:
+            raise GrantError("the phone has not confirmed its Bluetooth bond")
+        if type(pending.get("grant_exp")) is not int or now >= pending["grant_exp"]:
+            raise GrantError("the pairing authorization expired; request a new grant")
+        key_line = pending.get("phone_public_key")
+        if not isinstance(key_line, str):
+            raise GrantError("pending phone key is missing")
         try:
-            pair.add(pair.keys_path(), phone_label(body), req["phone_public_key"])
+            key_type, body = pair.parse_public_key(key_line)
         except pair.PairError as exc:
-            raise GrantError(f"pairing refused: {exc}") from None
-        try:  # the key is paired; a registry problem must not undo that
+            raise GrantError(f"pending phone key was refused: {exc}") from None
+        if pair.fingerprint(body) != pending.get("phone_fp"):
+            raise GrantError("pending phone key does not match its fingerprint")
+        try:
+            pair.add(pair.keys_path(), phone_label(body), key_line)
+        except pair.PairError as exc:
+            raise GrantError(f"persistent update key was refused: {exc}") from None
+
+        warnings = []
+        try:
             registry = _load_registry(env)
-            mac = req.get("phone_mac")
-            try:
-                mac = registry.normalize_mac(mac) if isinstance(mac, str) else ""
-            except registry.RegistryError:
-                mac = ""
-            registry.upsert(phone_fp, mac, False)
-        except Exception:  # noqa: BLE001 - reported as a warning, without exception text
+            phone_mac = _authenticated_lease_mac(env)
+            registry.upsert(pending["phone_fp"], phone_mac, True)
+            if not phone_mac:
+                warnings.append("phone MAC was not found in the Pi-side DHCP lease")
+        except Exception:  # noqa: BLE001 - report no exception data
             warnings.append("phone registry not updated")
         ensure_api_key(Path(env.get("MIA_ENV_FILE", DEFAULT_ENV_FILE)))
-        billing = {"account_id": claims.account_id, "plan": claims.plan, "entitlement_exp": claims.entitlement_exp}
+        billing = {
+            "account_id": pending["account_id"],
+            "plan": pending["plan"],
+            "entitlement_exp": pending["entitlement_exp"],
+        }
         _atomic_write(Path(env.get("MIA_CONFIG_D", DEFAULT_CONFIG_D)) / "60-billing.json",
                       json.dumps(billing, sort_keys=True, indent=2) + "\n", 0o644)
+        compose_device_config(env)
+        systemctl = env.get("MIA_SYSTEMCTL", "systemctl")
+        try:
+            restarted = subprocess.run([systemctl, "restart", "mia-api.service"], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                                       shell=False, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            raise GrantError("the API service did not reload the promoted configuration") from None
+        if restarted.returncode != 0:
+            raise GrantError("the API service did not reload the promoted configuration")
+        pending["phase"] = "promoted"
+        pending["promoted_at"] = now
+        _atomic_write(pending_path, json.dumps(pending, sort_keys=True) + "\n", 0o600)
+        _remove_file(Path(env.get("MIA_ENROLL_ALLOWED_KEYS", DEFAULT_ENROLL_ALLOWED_KEYS)))
+        _remove_file(Path(env.get("MIA_BOOTSTRAP_AUTHORIZED_KEYS", DEFAULT_BOOTSTRAP_AUTHORIZED_KEYS)))
+        _remove_file(Path(env.get("MIA_PROMOTE_AUTHORIZED_KEYS", DEFAULT_PROMOTE_AUTHORIZED_KEYS)))
+        return warnings
+
+
+def finalize_install() -> None:
+    """Create Pi-owned API and entitlement data after install, independent of future-update consent."""
+    env = os.environ
+    state_dir = Path(env.get("MIA_ENROLL_DIR", DEFAULT_ENROLL_DIR))
+    ensure_dir(state_dir, 0o700, None if "MIA_ENROLL_DIR" in env else 0)
+    def write_finalized_data() -> None:
+        pending = _pending_state(state_dir / "pending.json")
+        if not pending or pending.get("phase") not in ("awaiting_install", "installed"):
+            raise GrantError("there is no installed phone onboarding to finalize")
+        if type(pending.get("grant_exp")) is not int or int(env.get("MIA_ENROLL_NOW", str(int(time.time())))) >= pending["grant_exp"]:
+            raise GrantError("the install authorization expired")
+        if (not isinstance(pending.get("account_id"), str) or not pending["account_id"] or
+                not isinstance(pending.get("plan"), str) or not pending["plan"] or
+                type(pending.get("entitlement_exp")) is not int):
+            raise GrantError("pending entitlement data is invalid")
+        ensure_api_key(Path(env.get("MIA_ENV_FILE", DEFAULT_ENV_FILE)))
+        billing = {"account_id": pending["account_id"], "plan": pending["plan"],
+                   "entitlement_exp": pending["entitlement_exp"]}
+        _atomic_write(Path(env.get("MIA_CONFIG_D", DEFAULT_CONFIG_D)) / "60-billing.json",
+                      json.dumps(billing, sort_keys=True, indent=2) + "\n", 0o644)
+
+    # mia-apply-bootstrap holds this same flock across the complete first install and sets this only for its
+    # root-only child invocation; taking it again from a subprocess would deadlock on the non-reentrant lock.
+    if env.get("MIA_ENROLL_LOCK_HELD") == "1":
+        write_finalized_data()
+        return
     try:
-        window = Path(env.get("MIA_PAIRING_WINDOW", DEFAULT_PAIRING_WINDOW))
-        ensure_dir(window.parent, 0o755, None if "MIA_PAIRING_WINDOW" in env else 0)
-        _atomic_write(window, f"{now + PAIRING_WINDOW_SECONDS}\n", 0o644)
-    except (OSError, GrantError):
-        warnings.append("pairing window not opened")
-    return warnings
+        lock_fd = os.open(state_dir / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise GrantError("enrollment lock is unavailable") from None
+    with os.fdopen(lock_fd, "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        write_finalized_data()
 
 
 def main(argv: list) -> int:
@@ -303,11 +610,48 @@ def main(argv: list) -> int:
         result = {"ok": ok, "step": step, "error": error}
         if warnings:
             result["warning"] = "; ".join(warnings)
+        if ok and step == "installed":
+            pairing_data = _read_pairing_data(os.environ)
+            if pairing_data:
+                result["pairing"] = pairing_data
         print(json.dumps(result))
         return 0 if ok else 1
 
+    if argv == ["--promote"]:
+        try:
+            request = _read_promote_request(sys.stdin)
+        except UnicodeDecodeError:
+            return finish(False, "input", "request is not UTF-8")
+        except ValueError as exc:
+            return finish(False, "input", str(exc))
+        try:
+            warnings = promote(request)
+        except GrantError as exc:
+            return finish(False, "grant", exc.reason)
+        except OSError as exc:
+            return finish(False, "io", f"{exc.__class__.__name__}: {exc.strerror}")
+        except Exception as exc:  # noqa: BLE001 - never echo exception data
+            return finish(False, "internal", f"unexpected {exc.__class__.__name__}")
+        return finish(True, "promoted", None, warnings)
+    if argv == ["--install-finalize"]:
+        if os.geteuid() != 0 and os.environ.get("MIA_ENROLL_SKIP_ROOT_CHECK") != "1":
+            print('{"ok":false,"step":"finalize","error":"must run as root"}')
+            return 1
+        try:
+            finalize_install()
+        except GrantError as exc:
+            print(json.dumps({"ok": False, "step": "finalize", "error": exc.reason}))
+            return 1
+        except OSError as exc:
+            print(json.dumps({"ok": False, "step": "finalize", "error": exc.__class__.__name__}))
+            return 1
+        except Exception as exc:  # noqa: BLE001 - never expose environment or pending-state contents
+            print(json.dumps({"ok": False, "step": "finalize", "error": f"unexpected {exc.__class__.__name__}"}))
+            return 1
+        print('{"ok":true,"step":"finalize"}')
+        return 0
     if argv:
-        finish(False, "args", "usage: mia-enroll < request.json")
+        finish(False, "args", "usage: mia-enroll < request.json | mia-enroll --promote")
         return 2
     try:
         req = _read_request(sys.stdin)
@@ -316,14 +660,14 @@ def main(argv: list) -> int:
     except ValueError as exc:
         return finish(False, "input", str(exc))
     try:
-        warnings = enroll(req)
+        step, warnings = stage(req)
     except GrantError as exc:
         return finish(False, "grant", exc.reason)
     except OSError as exc:
         return finish(False, "io", f"{exc.__class__.__name__}: {exc.strerror}")
     except Exception as exc:  # noqa: BLE001 - the last stdout line must always be the JSON result; never echo exc text
         return finish(False, "internal", f"unexpected {exc.__class__.__name__}")
-    return finish(True, "enrolled", None, warnings)
+    return finish(True, step, None, warnings)
 
 
 if __name__ == "__main__":
