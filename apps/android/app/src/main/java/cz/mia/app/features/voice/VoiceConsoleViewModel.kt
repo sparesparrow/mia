@@ -6,9 +6,6 @@ import cz.mia.app.core.audio.AudioSettingsRepository
 import cz.mia.app.core.audio.AudioSettingsResult
 import cz.mia.app.core.audio.PhoneSpeaker
 import cz.mia.app.core.networking.PiConnection
-import cz.mia.app.core.audio.AudioSettingsRepository
-import cz.mia.app.core.audio.AudioSettingsResult
-import cz.mia.app.core.audio.PhoneSpeaker
 import cz.mia.app.core.networking.PiConnectionProvider
 import cz.mia.app.core.voice.SpeechPriority
 import cz.mia.app.core.voice.VoiceManager
