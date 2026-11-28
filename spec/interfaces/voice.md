@@ -222,6 +222,7 @@ carry a 4-byte big-endian length before each message; datagram transports do not
 | REST `GET`/`PUT /audio/settings` (REQ-VOICE-030, ADR-0030) | implemented; `mic_transport`, `reply_output`, `effective`, `capabilities`, `route` (`output` and `input`: kind, name, profile, address, ALSA name, spoken name), `devices` and `pairing`; Bluetooth microphone accepted while BlueALSA answers, phone speaker accepted (effective while the phone console is connected), Bluetooth to phone refused with 409 |
 | REST `GET /audio/bluetooth`, `POST /audio/bluetooth/pair`, `POST /audio/bluetooth/connect` (REQ-VOICE-047) | implemented; paired speakers and headsets and the last pairing; `pair` (optional `address`) starts one background pairing and answers 202 at once; `connect` (`address`) answers 409 `not_connected` when BlueZ could not connect |
 | File `voice-console.alive` in `MIA_RUNTIME_DIR` (ADR-0030) | implemented; touched by `mia-api` with every `/ws/voice` relay ping; younger than 5 s means a phone console can speak the replies |
+| Phrase keys `alert.*` and `hint.*` (ADR-0031) | implemented; said by the Pi's own `Notice` command, which never crosses the wire; a console sees them only as `Spoken` events with their words |
 | BLE, a real serial line | planned |
 
 The stream and UDP channels do not authenticate their peers: bind their listeners to loopback or a trusted link.

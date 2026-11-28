@@ -172,6 +172,21 @@ class SetLanguage:
     source: Source = Source.VOICE
 
 
+@dataclass(frozen=True)
+class Notice:
+    """Something MIA tells the driver unasked about the Pi, its audio or the car link (ADR-0031).
+
+    Never a car warning: those are ``SafetyWarning`` and interrupt. An alert (``hint=False``) is said when MIA is
+    idle, waits while she is busy and is said even in quiet mode, because it tells the driver that something they
+    rely on stopped working. A hint is said only when MIA is idle and not quiet, and is dropped otherwise: a stale
+    tip is worse than none. Notices come only from the Pi itself, so they are not part of the wire ``Command``.
+    """
+
+    phrase: str
+    params: Mapping[str, Any] = field(default_factory=dict, hash=False)
+    hint: bool = False
+
+
 Command = Union[
     Wake,
     Intent,

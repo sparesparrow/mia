@@ -107,3 +107,40 @@ def test_the_answers_say_what_the_driver_hears():
     no_headset = dict(ROUTE, mic_transport="bluetooth")
     assert "No Bluetooth microphone is connected yet" in router._format_mic(no_headset)
     assert "pairing mode" in router._format_bt_pair({"pairing": {"state": "searching"}})
+
+
+@pytest.mark.req("REQ-VOICE-051")
+@pytest.mark.parametrize(
+    "said, label",
+    [
+        ("car status", "car status"),
+        ("how is the car", "car status"),
+        ("check the car battery", "car status"),
+        ("engine rpm", "engine telemetry"),
+        ("what can you do", "feature list"),
+    ],
+)
+def test_the_car_and_help_questions_reach_their_routes(said, label):
+    assert router.route_command(said)[0] == label
+
+
+@pytest.mark.req("REQ-VOICE-051")
+def test_car_status_reads_the_canonical_envelope():
+    body = {
+        "available": True,
+        "telemetry": {
+            "source": "obd",
+            "signals": {
+                "battery_voltage": {"value": 12.46},
+                "engine_rpm": {"value": 850},
+                "coolant_temp_c": {"value": 88.4},
+                "ignition": {"value": True},
+            },
+        },
+    }
+    assert router._format_telemetry(body) == "Battery 12.5 volts, engine at 850 RPM, coolant 88 degrees."
+    body["telemetry"]["source"] = "simulation"
+    body["telemetry"]["signals"]["engine_rpm"]["value"] = 0
+    assert router._format_telemetry(body).endswith("engine off, coolant 88 degrees. This is simulated data.")
+    assert "diagnostic adapter" in router._format_telemetry({"available": False})
+    assert ACTION_CLASSES["car status"] is ActionClass.READ

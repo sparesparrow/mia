@@ -25,6 +25,8 @@ import sys
 import json
 import time
 import signal
+import queue
+import threading
 import logging
 import re
 from datetime import datetime
@@ -113,7 +115,15 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
         {"rpm", "speed", "telemetry", "vehicle", "car"},
         {"coolant", "temperature"},
     ], {
-        "endpoint": "/telemetry",
+        "endpoint": "/telemetry/cycle1",
+        "method": "GET",
+        "params": {},
+        "response_template": "_format_telemetry",
+    }),
+    ("car status", [
+        {"car status", "vehicle status", "how is the car", "car battery", "car data", "status of the car"},
+    ], {
+        "endpoint": "/telemetry/cycle1",
         "method": "GET",
         "params": {},
         "response_template": "_format_telemetry",
@@ -132,7 +142,7 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
 
     # ── Features ───────────────────────────────────────────────────────
     ("feature list", [
-        {"features", "capabilities"},
+        {"features", "capabilities", "what can you do", "help"},
         {"what can you do", "help", "list"},
     ], {
         "endpoint": "/features",
@@ -293,14 +303,31 @@ def _format_thermal(data: dict) -> str:
 
 
 def _format_telemetry(data: dict) -> str:
-    t = data.get("telemetry", {})
-    vehicle = t.get("vehicle", {})
-    if not vehicle:
-        return "No vehicle telemetry data available."
-    rpm = vehicle.get("engine_rpm") or vehicle.get("rpm", "unknown")
-    speed = vehicle.get("speed_kmh", "unknown")
-    coolant = vehicle.get("coolant_temp_c", "unknown")
-    return f"Engine at {rpm} RPM, speed {speed} kilometers per hour, coolant temperature {coolant} degrees."
+    """The canonical car envelope (``/telemetry/cycle1``, ADR-0009) in one sentence."""
+    if not data.get("available"):
+        return "I have no car data. Plug the diagnostic adapter in and switch the ignition on."
+    envelope = data.get("telemetry") or {}
+    signals = envelope.get("signals") or {}
+
+    def value(name):
+        v = (signals.get(name) or {}).get("value")
+        return None if isinstance(v, bool) or not isinstance(v, (int, float)) else v
+
+    said = []
+    battery, rpm, coolant = value("battery_voltage"), value("engine_rpm"), value("coolant_temp_c")
+    if battery is not None:
+        said.append(f"battery {battery:.1f} volts")
+    if rpm is not None:
+        said.append("engine off" if rpm == 0 else f"engine at {int(rpm)} RPM")
+    if coolant is not None:
+        said.append(f"coolant {int(coolant)} degrees")
+    if not said:
+        return "The car sends data, but no battery, engine or coolant reading yet."
+    text = ", ".join(said)
+    text = text[0].upper() + text[1:] + "."
+    if str(envelope.get("source", "")).lower().startswith("sim"):
+        text += " This is simulated data."
+    return text
 
 
 def _format_devices(data: dict) -> str:
@@ -478,6 +505,38 @@ def _publish_response(
     logger.info(f"Response: '{text[:80]}'")
 
 
+def _start_alerts(notices) -> None:
+    """Start the thread that watches the Pi, its audio and the car link and queues what MIA should say."""
+    try:
+        from services import voice_alerts
+        from services.audio_route import AudioRouter, console_alive
+    except ImportError as exc:
+        logger.error(f"Voice alerts unavailable: {exc}")
+        return
+    audio = AudioRouter()
+
+    def emit(command) -> None:
+        try:
+            notices.put_nowait(command)
+        except queue.Full:
+            logger.warning("voice alert dropped, queue full: %s", getattr(command, "phrase", command))
+
+    thread = threading.Thread(
+        target=voice_alerts.run,
+        kwargs={
+            "emit": emit,
+            "collect": lambda: voice_alerts.collect_facts(
+                audio, lambda: call_api("/telemetry/cycle1", "GET", {}, timeout=3.0), console_alive
+            ),
+            "running": lambda: running,
+        },
+        name="voice-alerts",
+        daemon=True,
+    )
+    thread.start()
+    logger.info("Voice alerts and hints on")
+
+
 def main_fsm():
     """Run the router as a thin shell around the voice state machine (ADR-0011).
 
@@ -574,9 +633,16 @@ def main_fsm():
     if hub is not None:
         poller.register(hub.socket, zmq.POLLIN)
 
+    # Alerts and hints (ADR-0031): read in a thread, said by the machine in this loop.
+    notices: "queue.Queue" = queue.Queue(maxsize=32)
+    if os.environ.get("VOICE_ALERTS", "1") != "0":
+        _start_alerts(notices)
+
     try:
         while running:
             ready = dict(poller.poll(100))
+            while not notices.empty():
+                bridge.submit(notices.get_nowait())
             if wakes in ready:
                 wakes.recv_multipart()
                 bridge.on_wake()

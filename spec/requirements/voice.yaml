@@ -444,6 +444,59 @@ requirements:
   decisions:
   - ADR-0030
   not_proven: The commands were matched in tests, not spoken in the car; English recognition only (#179).
+- id: REQ-VOICE-049
+  title: MIA says when the Pi, her speaker or the car link needs the driver
+  statement: The Pi shall tell the driver, unasked and once per problem with a repeat while it lasts, when it runs hot, lacks power or storage, when a Bluetooth speaker connects or is lost, and when the car's data stops or comes back, and shall speak the car warnings itself while no phone console is connected.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The Pi at 80 degrees or more is said, repeated every 10 minutes while above 72, and its cooling down is said; under-voltage now (vcgencmd bit 0) every 10 minutes; under 500 MB free every hour until above 800 MB
+  - A change of output is believed when seen on two looks in a row (10 s apart); a Bluetooth speaker connecting is named, one lost is named with the output now used
+  - Car data lost is said after two looks without fresh real data, only if it was there before, and its return is said
+  - Coolant above 105 degrees, battery below 11.5 or above 14.8 volts and engine speed above 6000 rpm raise the shared warning fragments, each with a clear level and repeated every 5 minutes, only with the ignition not off, only from real car data, and only while no phone console is connected
+  - Alerts are not warnings; said when MIA is idle, kept while she is busy (the same one once), said in quiet mode too, before waiting messages
+  - A source that cannot be read gives no alert; a failing look never stops the loop; VOICE_ALERTS=0 turns it off
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_alerts.py
+  - apps/rpi-backend/py-api/services/voice_fsm/machine.py
+  - apps/rpi-backend/py-api/services/voice_fsm/types.py
+  - apps/rpi-backend/py-api/services/voice_fsm/phrases.py
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  decisions:
+  - ADR-0031
+  - ADR-0030
+  not_proven: The engine and the machine are tested; the collector ran only in tests. Nothing was heard on the car Pi, the thermal and vcgencmd readings were not checked there under load, and no real OBD source exists yet (the OBD worker is not on the car), so the car link and car warnings from the Pi are untried.
+- id: REQ-VOICE-050
+  title: Hints help the driver set MIA up and use her, without nagging
+  statement: The Pi shall say where MIA is heard when she is ready and, once each, how to add a Bluetooth speaker, use the phone as the microphone and connect the car, and shall offer a few feature tips only while the car stands still.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - Ready names the output in use (the Bluetooth speaker by name)
+  - After a minute on the jack or HDMI the pairing hint; after 90 s without a local microphone or a phone console the phone microphone hint; after two minutes without car data the adapter hint; each once per start, at least 45 s apart
+  - Feature tips (car status, which speaker, quiet mode) only while real car data shows the ignition off or the engine stopped, the first after 5 minutes, then 30 minutes apart, each once
+  - A hint is said only when MIA is idle and not in quiet mode and is dropped otherwise; VOICE_HINTS=0 turns hints off and keeps alerts
+  - Every alert and hint has English and Czech wording and renders in every persona
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_alerts.py
+  - apps/rpi-backend/py-api/services/voice_fsm/machine.py
+  - apps/rpi-backend/py-api/services/voice_fsm/phrases.py
+  decisions:
+  - ADR-0031
+  not_proven: Not heard in the car. The timings are guesses to be tuned on the first rides; tips never come without OBD data, which the car Pi does not have yet.
+- id: REQ-VOICE-051
+  title: The driver can ask how the car is
+  statement: Asking for the car status or the engine shall answer from the canonical car envelope with the battery, engine and coolant readings, say when the data is simulated, and say how to connect the car when there is none.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - '"car status", "how is the car" and "car battery" reach a reading route; "engine rpm" still reaches the engine route; both read GET /telemetry/cycle1'
+  - The answer names the battery in volts with one decimal, the engine speed or "engine off" and the coolant in degrees, and adds that the data is simulated when its source is
+  - '"what can you do" reaches the feature list, not the device list'
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  - apps/rpi-backend/py-api/services/voice_fsm/classes.py
+  decisions:
+  - ADR-0009
+  - ADR-0031
+  not_proven: Matched and formatted in tests only; the car Pi has no OBD source yet.
 - id: REQ-VOICE-028
   title: Voice scenario harness
   statement: A scenario file shall describe a stimulus and the ordered events the voice pipeline must produce, and one runner shall check the same file against every layer that can run it.
