@@ -983,6 +983,14 @@ async def voice_websocket_endpoint(websocket: WebSocket):
     await voice_console.serve(websocket)
 
 
+@app.websocket("/ws/audio")
+async def audio_websocket_endpoint(websocket: WebSocket):
+    """Phone microphone, PCM in binary frames (off unless VOICE_PHONE_MIC=1; ADR-0021)."""
+    from api import audio_ingest
+
+    await audio_ingest.serve(websocket)
+
+
 _LED_WS_AI_STATES = {"idle", "listening", "speaking", "thinking", "recording", "error"}
 
 

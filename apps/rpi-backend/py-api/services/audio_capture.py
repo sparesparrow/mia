@@ -13,6 +13,10 @@ Environment variables:
   ZMQ_SPEAKING_PORT   — TTS "speaking" events; the microphone is muted while MIA talks (default: 5563)
   CHUNK_DURATION_MS   — audio chunk size in ms (default: 30)
   SAMPLE_RATE         — sample rate in Hz (default: 16000)
+  VOICE_PHONE_MIC     — 1 lets the phone's microphone be a source (default: off; ADR-0021, REQ-VOICE-027)
+  AUDIO_SOURCE        — auto|usb|phone, only with VOICE_PHONE_MIC=1 (default: auto)
+  ZMQ_AUDIO_INGEST_PORT — loopback PULL port that mia-api's /ws/audio pushes phone frames to (default: 5566)
+  MIC_TAIL_SEC        — how long the gate stays closed after MIA speaks, phone source only (default: 0.8)
 """
 
 import os
@@ -39,6 +43,9 @@ CHUNK_DURATION_MS = int(os.environ.get("CHUNK_DURATION_MS", "30"))
 CHUNK_FRAMES = int(SAMPLE_RATE * CHUNK_DURATION_MS / 1000)
 ZMQ_PUB_PORT = int(os.environ.get("ZMQ_PUB_PORT", "5558"))
 ZMQ_SPEAKING_PORT = int(os.environ.get("ZMQ_SPEAKING_PORT", "5563"))
+ZMQ_AUDIO_INGEST_PORT = int(os.environ.get("ZMQ_AUDIO_INGEST_PORT", "5566"))
+PHONE_MIC = os.environ.get("VOICE_PHONE_MIC", "0") == "1"
+MIC_TAIL_SEC = float(os.environ.get("MIC_TAIL_SEC", "0.8"))
 DEVICE_INDEX = os.environ.get("AUDIO_DEVICE_INDEX", None)
 if DEVICE_INDEX is not None:
     DEVICE_INDEX = int(DEVICE_INDEX)
@@ -70,10 +77,17 @@ try:
 except ImportError:  # run without the services package on the path: no muting
     MicGate = None
 
+try:
+    from services import phone_mic
+except ImportError:  # the phone source needs the services package
+    phone_mic = None
+
 running = True
 
 # Closed while MIA speaks (REQ-VOICE-016). None when the gate could not be imported.
 mic_gate = MicGate(time.monotonic) if MicGate is not None else None
+# The same gate with a longer tail for the phone, whose audio is delayed by the network (VOICE_PHONE_MIC=1 only).
+phone_gate = MicGate(time.monotonic, tail_sec=MIC_TAIL_SEC) if (PHONE_MIC and MicGate is not None) else None
 
 
 def gated(pcm: bytes) -> bytes:
@@ -95,6 +109,8 @@ def listen_for_speaking(ctx):
                 event = decode_speaking(payload)
                 if event:
                     mic_gate.on_event(event)
+                    if phone_gate is not None:
+                        phone_gate.on_event(event)
     finally:
         sub.close()
 
@@ -209,6 +225,58 @@ def capture_simulation(pub_socket):
         time.sleep(interval)
 
 
+def capture_local_quietly(sink):
+    """Local device capture for the arbiter; no device just means this source stays silent."""
+    try:
+        if SOUNDDEVICE_AVAILABLE:
+            try:
+                capture_with_sounddevice(sink)
+                return
+            except Exception as e:
+                logger.warning(f"sounddevice capture failed ({e})")
+        if PYAUDIO_AVAILABLE:
+            capture_with_pyaudio(sink)
+        else:
+            logger.warning("No local audio device: only the phone can be a source")
+    except Exception as e:
+        logger.warning(f"local capture stopped ({e}): only the phone can be a source")
+
+
+def run_with_phone(pub, ctx):
+    """VOICE_PHONE_MIC=1: one 30 ms pacer publishes one frame per tick from the source the arbiter picks."""
+    mode = phone_mic.audio_source_mode(os.environ.get("AUDIO_SOURCE"))
+    arbiter = phone_mic.FrameArbiter(
+        time.monotonic, mode=mode, phone_gate=phone_gate, local_gate=mic_gate,
+        frame_bytes=CHUNK_FRAMES * SAMPLE_WIDTH,
+    )
+    endpoint = f"tcp://127.0.0.1:{ZMQ_AUDIO_INGEST_PORT}"
+    threading.Thread(
+        target=phone_mic.run_ingest,
+        args=(zmq, ctx, endpoint, arbiter, lambda: running),
+        daemon=True,
+    ).start()
+    if mode != "phone":
+        threading.Thread(
+            target=capture_local_quietly, args=(phone_mic.LocalSink(arbiter),), daemon=True
+        ).start()
+    logger.info(f"Phone microphone enabled: AUDIO_SOURCE={mode}, ingest on {endpoint}")
+    interval = CHUNK_DURATION_MS / 1000.0
+    deadline = time.monotonic()
+    while running:
+        _, pcm = arbiter.next_frame()
+        try:
+            pub.send_multipart([b"mia/audio/raw", pcm], zmq.NOBLOCK)
+        except zmq.Again:
+            pass
+        deadline += interval
+        delay = deadline - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        elif delay < -0.5:
+            deadline = time.monotonic()  # fell far behind: do not burst
+    logger.info(f"Phone microphone stats: {arbiter.stats()}")
+
+
 def main():
     global running
 
@@ -239,7 +307,9 @@ def main():
         logger.info(f"Microphone muted while MIA speaks (events on port {ZMQ_SPEAKING_PORT})")
 
     try:
-        if SOUNDDEVICE_AVAILABLE:
+        if PHONE_MIC and phone_mic is not None:
+            run_with_phone(pub, ctx)
+        elif SOUNDDEVICE_AVAILABLE:
             try:
                 capture_with_sounddevice(pub)
             except Exception as e:
