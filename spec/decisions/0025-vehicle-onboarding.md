@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-11-20
-- Requirements: REQ-ONB-001, REQ-ONB-002, REQ-ONB-003, REQ-ONB-004, REQ-ONB-005, REQ-ONB-006, REQ-ONB-007, REQ-ONB-008, REQ-ONB-009
+- Requirements: REQ-ONB-001, REQ-ONB-002, REQ-ONB-003, REQ-ONB-004, REQ-ONB-005, REQ-ONB-006, REQ-ONB-007, REQ-ONB-008, REQ-ONB-009, REQ-ONB-010, REQ-ONB-011, REQ-ONB-012, REQ-ONB-013
 
 ## Context
 
@@ -19,11 +19,14 @@ contract so the phone and Pi sides can be built and tested against a fake server
 ## Decision
 
 ### Scope (extends ADR-0023 and ADR-0024)
-- **First contact is in scope.** ADR-0023's scope line ("updating an already-installed Pi; a fresh Pi is a one-time
-  bootstrap by hand") is changed: the phone now also enrolls a Pi that has never met it. Ruling on what "bare Pi"
-  means: the **factory image carries the MIA base install** (OS, `/opt/mia` baseline with its venv, the device host
-  key, `mia-enroll` access, and the grant-signer public key in `allowed_signers`). `mia-apply-update` refuses a Pi
-  with no install, so the phone enrolls and updates; it does not build a system from nothing.
+- **First contact and application install are in scope.** ADR-0023's scope line ("updating an already-installed Pi; a
+  fresh Pi is a one-time bootstrap by hand") is extended: the phone can enroll and install MIA on a minimal prepared
+  OS image. The bootstrap image carries a unique SSH host key already registered with the auth service, sshd, Avahi,
+  the grant-signer public key in `allowed_signers`, the constrained `mia-enroll` endpoint and updater, but no MIA
+  application or venv. `prepare-vehicle-bootstrap.sh` creates a root-owned marker only after that setup succeeds.
+  `mia-apply-update` accepts a first package only while that marker exists and invokes the full deploy path when the
+  package dependencies are not already present. The release bundle is downloaded by the phone, but the current
+  full deploy still needs Pi internet for apt/pip unless the bootstrap image already has matching dependencies.
 - **Pairing authority is amended.** ADR-0023 says pairing is an administrator action. A verified server grant now also
   authorizes pairing, and only through `mia-enroll`. Root on the Pi using `mia-update-pair` directly remains
   available. The API still cannot authorize a key (REQ-UPD-004).
@@ -106,10 +109,26 @@ a Pi that is offline; the registry plus `mia-update-pair remove` is the on-Pi me
   enrollment installer enables it.
 - The phone's wizard is a state machine (discover Pi, verify against `/v1/devices`, obtain grant, enroll, install or
   update, Bluetooth bond, Wi-Fi, done) that keeps its step in memory and offers the same step again after a cancelled
-  system dialog, an unreachable server or a lost connection. After process death it restarts at the activation-key
-  entry; only the known-Pi list persists (after Done) and the activation key is never persisted. It never installs
+  system dialog, an unreachable server or a lost connection. The current process keeps the wizard step and activation
+  key only in memory; process recreation starts the welcome flow again. The known-Pi list persists only after Done.
+  The activation key is never persisted. The wizard never installs
   without a verified grant, and it says before
   triggering Android 10+ dialogs that the user must approve them (REQ-ONB-008).
+
+## Implementation gaps
+
+- The auth-server contract is implemented against test fixtures only; no real auth or Stripe service exists.
+- First install is gated by the root-created bootstrap marker, but no bootstrap image has been built or run on a Pi.
+  A full deployment needs Pi internet for apt/pip unless matching dependencies are preloaded.
+- The grant-authorized install response now carries the Pi Bluetooth address and MIA-Car credentials when the user
+  explicitly opts into the hotspot. Android requests the OS Bluetooth bond and Wi-Fi connection, then confirms the
+  bond through a separate restricted SSH account. The Pi stores `bonded=true` only after that confirmation (REQ-ONB-012).
+- First install generates the API key and billing record regardless of the user's separate choice to keep a durable
+  update key. A root-only composer atomically writes `/etc/credstore/device-config` mode 0600; `mia-api.service` receives
+  it through a systemd credential, and API auth plus non-secret logging/device-name settings read it (REQ-ONB-013).
+- The radio and composition paths have unit/JVM coverage only; no prepared Pi, real BlueZ/NetworkManager or phone system
+  dialog has verified them. Phone MAC is derived from the Pi's hotspot lease only when promotion occurs; other network
+  arrangements have no reservation data.
 
 ## Consequences
 
@@ -130,7 +149,9 @@ a Pi that is offline; the registry plus `mia-update-pair remove` is the on-Pi me
   window.
 - The Pi's clock must be roughly right to check `exp`. A Pi without an RTC and network may reject a fresh grant; the
   phone can supply the time to display a clear error but must not override the check.
-- A bare Pi without internet takes the release package from the phone's download cache; the wizard says so.
+- A Pi without internet can receive the cached release package from the phone, but package delivery does not supply
+  apt or pip dependencies. First install therefore also needs Pi internet or matching dependencies preloaded in the
+  bootstrap image; the current implementation has not tested that image.
 - Offline Pi revocation is manual (see Revocation). Nothing here proves the real auth server or Stripe exist; every
   claim about them stays unverified until that service is built.
 

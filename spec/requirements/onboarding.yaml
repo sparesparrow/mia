@@ -77,7 +77,7 @@ requirements:
   - bin/mia-enroll
   decisions:
   - ADR-0025
-  not_proven: 'Not run as root on a Raspberry Pi; an installed unit has not been shown to read the new MIA_API_KEY line.'
+  not_proven: 'Local tests cover key creation, mode 600, secret-free output and API-key loading from the systemd credential. A root-owned Raspberry Pi install has not verified the composed credential is delivered and enforced after restart; branch CI has not run.'
 - id: REQ-ONB-006
   title: Hotspot with DHCP and DNS
   statement: The Pi shall offer a NetworkManager shared hotspot that serves DHCP and DNS to the phone, with a fixed address
@@ -110,7 +110,7 @@ requirements:
   - bin/mia-enroll
   decisions:
   - ADR-0025
-  not_proven: 'Not run as root on a Raspberry Pi with the real /var/lib/mia-enroll. Nothing sets bonded=true yet (the Bluetooth bond step is in the wizard, task 5), and the hotspot script reads the registry only as a file. Concurrency is covered by flock but only sequential use is tested.'
+  not_proven: 'Local unit tests cover promotion and registry update with a simulated Pi-side lease, but this has not run as root on a Raspberry Pi with the real /var/lib/mia-enroll, BlueZ or NetworkManager. Concurrency is covered by flock but only sequential use is tested; branch CI has not run.'
 - id: REQ-ONB-008
   title: Wizard states and resume
   statement: The Android app shall walk the user through onboarding as an in-memory state machine that re-offers an interrupted
@@ -142,7 +142,7 @@ requirements:
   decisions:
   - ADR-0025
   notes: 'Linked by the // @req REQ-ONB-008 tag (the registry has no tests field, as for the other Android requirements) in apps/android/app/src/test/java/cz/mia/app/core/onboarding/{AuthServerClientTest,OnboardingMachineTest,PiDiscoveryTest,SshEnrollerTest}.kt and ui/screens/vehicle/VehicleUiModelTest.kt.'
-  not_proven: 'Not run on a device: no run of the install wizard on a phone, no real auth server. No real Bluetooth or Wi-Fi system dialogs: the Bluetooth address and the Wi-Fi password are not delivered by any defined channel, so both steps are skipped. Compose rendering is covered only by the CI emulator scenarios, not by a screenshot or tap-through of the wizard. The tests are JVM unit tests of the state machine, clients and UI model.'
+  not_proven: 'The wizard and radio handoff have not been run on a physical phone or against a live auth server. The Android system Bluetooth/Wi-Fi dialogs and connectivity callback have not been verified by an instrumented device run; current Android tests cover the state machine and clients.'
 - id: REQ-ONB-009
   title: Bluetooth pairing only during the window
   statement: The Bluetooth pairing agent shall make the adapter discoverable and pairable only while the pairing-window
@@ -163,3 +163,70 @@ requirements:
   services:
   - mia-bt-agent.service
   not_proven: 'The window logic is tested only with stub busctl and bt-agent in a tmp dir; the unit is checked statically and by systemd-analyze verify, not started. Not run against real BlueZ, so bt-agent registration, the D-Bus permission of the mia user and Just Works bonding are unproven. The /opt/mia/infra path of the unit assumes the installer ships infra/ (the install script does copy infra/deploy/rpi); enabling the unit is left to the factory image or the enrollment installer and is not tested.'
+- id: REQ-ONB-010
+  title: First install through the phone updater
+  statement: After a root-created bootstrap marker authorizes first install, the phone updater shall deploy MIA without requiring a prior MIA release or requirements file.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - Without a current release or requirements file, the updater refuses installation when the bootstrap marker is absent
+  - With the marker and no MIA requirements installed, the first package invokes full deployment and clears the marker only after success
+  - With matching preinstalled requirements and a venv, the first package invokes code-only deployment
+  - Ordinary updates still refuse changed requirements and require a full reinstall
+  implemented_in:
+  - bin/mia-apply-update
+  - tools/scripts/deploy-raspberry-pi.sh
+  decisions:
+  - ADR-0025
+  not_proven: 'Updater behavior is covered with a stand-in deployment command and deployment promotion is covered with filesystem/systemctl shims. No Pi image has been built or tested; installing system and Python packages still requires Pi internet when the bootstrap image does not include matching dependencies.'
+- id: REQ-ONB-011
+  title: Prepare a constrained first-contact image
+  statement: The bootstrap preparation script shall install the grant-checked enrollment endpoint and temporary SSH discovery record without installing the MIA application.
+  evidence: implemented_untested
+  implemented_in:
+  - infra/deploy/rpi/prepare-vehicle-bootstrap.sh
+  - infra/deploy/rpi/install-enroll-access.sh
+  - infra/deploy/avahi-mia-bootstrap.service
+  decisions:
+  - ADR-0025
+  not_proven: 'The script has only been syntax-checked; it has not been run on a prepared Raspberry Pi image. Root file ownership, sshd behavior, Avahi discovery and the first-install dependency path remain unverified on hardware.'
+- id: REQ-ONB-012
+  title: Complete phone and Pi radio pairing
+  statement: After grant-authorized enrollment, the app and Pi shall exchange the Pi Bluetooth address and hotspot credentials needed to complete OS-approved Bluetooth bonding and Wi-Fi setup, and the Pi shall record the confirmed bond against the phone-key fingerprint.
+  evidence: implemented_untested
+  acceptance:
+  - The phone receives the Pi Bluetooth address and hotspot credentials only after server authorization
+  - Android pairing invokes the system Bluetooth and Wi-Fi flows with those values and preserves the current step when the user cancels
+  - The Pi records bonded=true only after the Android bond succeeds and associates it with the enrolled phone-key fingerprint
+  implemented_in:
+  - bin/mia-apply-bootstrap
+  - bin/mia-enroll
+  - infra/deploy/rpi/setup-nm-hotspot.sh
+  - apps/android/app/src/main/java/cz/mia/app/core/onboarding/AndroidSystemPairing.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/onboarding/OnboardingMachine.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/onboarding/SshEnroller.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/update/PiPairingData.kt
+  - apps/android/app/src/main/java/cz/mia/app/ui/screens/vehicle/InstallMiaScreen.kt
+  decisions:
+  - ADR-0025
+  not_proven: 'Covered by Pi-side unit tests and Android JVM state-machine tests only. The flow has not been run against a prepared Raspberry Pi, real BlueZ/NetworkManager, Android Bluetooth/Wi-Fi dialogs or a live authorization server.'
+- id: REQ-ONB-013
+  title: Compose one protected device configuration
+  statement: The first-install flow shall validate the user's settings, then atomically compose them on the Pi with Pi-generated authentication, billing entitlement and network-pairing data in one device-specific configuration consumed by MIA services.
+  evidence: implemented_untested
+  acceptance:
+  - The composed file contains the validated user settings and automatically generated device-specific fields
+  - The composed file, including API key and hotspot passphrase, is root-owned, mode 600, atomically replaced and never logged; the Wi-Fi passphrase is returned only in the separate grant-authorized radio handoff required by REQ-ONB-012
+  - The install leaves the previous configuration intact if composition or validation fails
+  - The mia-api service reads its API key and non-secret settings from systemd's private credential copy of /etc/credstore/device-config
+  implemented_in:
+  - bin/mia-compose-device-config
+  - bin/mia-apply-update
+  - bin/mia-apply-bootstrap
+  - bin/mia-enroll
+  - infra/systemd/mia-api.service
+  - apps/rpi-backend/py-api/api/device_config.py
+  - apps/rpi-backend/py-api/api/auth/api_key.py
+  - apps/rpi-backend/py-api/api/main.py
+  decisions:
+  - ADR-0025
+  not_proven: 'The focused local Pi/config/API tests pass and systemd-analyze accepts the unit, but branch CI has not run. A real Raspberry Pi install has not verified root ownership, credential delivery after restart, or API-key enforcement against the composed file. The legacy MIA_API_KEY environment fallback remains for pre-composer installations.'
