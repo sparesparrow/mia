@@ -1,0 +1,83 @@
+# MIA Mosquitto ACL — hardened production template
+#
+# ADR-0026, REQ-SEC-004.  Contract: spec/interfaces/topics.md (ADR-0017).
+#
+# One user per client role. Mosquitto's default-deny applies: a user or topic
+# not listed here gets nothing — the broker drops the publish and refuses the
+# subscription.
+#
+# HOW TO ADD A TOPIC
+# ------------------
+# 1. Add or update the entry in spec/interfaces/topics.md (the contract).
+# 2. Add a "topic write …" or "topic readwrite …" line to the correct role
+#    block below.
+# 3. Update docs/mqtt-contract.md in the same PR.
+# Tests in tests/unit/infra/test_topic_safety_classes.py check that this file
+# and topics.md agree.
+#
+# ROLE ACCOUNTS
+# -------------
+# Create with: infra/edge/pi-gateway/scripts/mqtt-users.sh
+# That script reads the "user …" lines from this file, so keep one "user"
+# directive per role.
+#
+# CLIENT MAPPINGS
+# ---------------
+#   pi-backend    → apps/rpi-backend/py-api (FastAPI, serial bridge, OBD worker,
+#                   camera service, hardware bridge, FlatBuffers gateway)
+#   esp32-car     → apps/esp32/firmware-obd (ai_servis_mqtt, ai_servis_obd)
+#                   (NOTE: previously called "esp32-obd" in earlier configs;
+#                   rename or alias when migrating the firmware credentials)
+#   phone-tasker  → android-assistant mqtt_publish; Tasker automations
+#                   (previously called "phone-assistant")
+#
+# The Android app (MQTTTopics.kt) uses the "android" role (separate password).
+
+# ── pi-backend ─────────────────────────────────────────────────────────────
+# The only role that may publish vehicle commands (vehicle/cmd/{vin}/io).
+# Covers: FastAPI REST API, OBD worker, serial bridge, camera service,
+#         hardware bridge, FlatBuffers-to-MQTT gateway.
+user pi-backend
+topic readwrite vehicle/#
+topic readwrite device/#
+topic readwrite system/#
+topic readwrite mia/#
+topic readwrite hardware/#
+topic readwrite security/audit/+
+topic readwrite privacy/retention/+
+
+# ── android ────────────────────────────────────────────────────────────────
+# Android app (MQTTTopics.kt). Publishes its own telemetry, alerts, ANPR,
+# health, metrics and sessions. Reads vehicle alerts and system state.
+user android
+topic write   vehicle/telemetry/+/obd
+topic write   vehicle/alerts/+
+topic write   vehicle/events/+/anpr
+topic write   device/health/+
+topic write   device/metrics/+
+topic write   system/session/+
+topic read    vehicle/alerts/+
+topic read    system/health/+
+topic read    device/state/+
+
+# ── esp32-car ──────────────────────────────────────────────────────────────
+# ESP32 OBD firmware. Currently publishes on legacy mia/ prefixes (issue #191).
+# Subscribed to vehicle/cmd/{vin}/io so it receives IO commands from the Pi.
+# When migrated to contract topics, replace the write lines with:
+#   topic write vehicle/telemetry/+/obd
+#   topic write vehicle/alerts/+
+user esp32-car
+topic write  mia/telemetry/#
+topic write  mia/alerts/#
+topic read   vehicle/cmd/+/io
+
+# ── phone-tasker ───────────────────────────────────────────────────────────
+# Phone assistant (android-assistant mqtt_publish) and Tasker automations.
+# May publish light topics only (safety class "direct", ADR-0026).
+# All other command topics are refused here; a confirmed car command goes
+# through the Pi REST API, which holds the pi-backend role.
+user phone-tasker
+topic write mia/lights/mood
+topic write mia/lights/effect
+topic write mia/lights/off
+topic write mia/lights/sound
