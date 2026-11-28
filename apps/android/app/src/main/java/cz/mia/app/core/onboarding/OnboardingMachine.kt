@@ -3,6 +3,7 @@ package cz.mia.app.core.onboarding
 import com.google.gson.JsonObject
 import cz.mia.app.core.update.UpdateConfig
 import cz.mia.app.core.update.UpdateResult
+import cz.mia.app.core.update.PiPairingData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -64,7 +65,7 @@ class OnboardingMachine(
 	private val scope: CoroutineScope,
 	private val io: CoroutineDispatcher,
 ) {
-	private enum class Phase { FIND, AUTHORIZE, INSTALL, PAIR }
+	private enum class Phase { FIND, AUTHORIZE, INSTALL, PAIR, PROMOTE }
 
 	private val _state = MutableStateFlow<OnboardingState>(OnboardingState.Welcome)
 	val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -87,6 +88,8 @@ class OnboardingMachine(
 	private var enrolledFp: String? = null
 	private var config: UpdateConfig? = null
 	private var pairStep = 0 // 0 Bluetooth, 1 Wi-Fi, 2 finished
+	private var pairingData: PiPairingData? = null
+	private var futureUpdatesApproved = false
 	private var failedPhase: Phase? = null
 	private var job: Job? = null
 	private var runToken = 0L
@@ -109,6 +112,10 @@ class OnboardingMachine(
 			enrolledFp = null
 			config = null
 			pairStep = 0
+			pairing.releaseWifi()
+			pairing.configure(null)
+			pairingData = null
+			futureUpdatesApproved = false
 			failedPhase = null
 			_notes.value = emptyList()
 			_formProblems.value = emptyList()
@@ -154,6 +161,28 @@ class OnboardingMachine(
 		}
 	}
 
+	/** Keeps this phone's key for future Pi updates only after the user explicitly agrees. */
+	fun approveFutureUpdates() {
+		synchronized(lock) {
+			if (_state.value != OnboardingState.ConfirmUpdates || busy()) return
+			_state.value = OnboardingState.Promoting
+			launch(Phase.PROMOTE)
+		}
+	}
+
+	/** Continues without a durable update key or a saved Pi entry. */
+	fun skipFutureUpdates() {
+		synchronized(lock) {
+			if (_state.value != OnboardingState.ConfirmUpdates || busy()) return
+			activationKey = null
+			_notes.update { it + "Future updates were not enabled; this Pi will not be saved on this phone." }
+			pairing.releaseWifi()
+			pairing.configure(null)
+			pairingData = null
+			_state.value = OnboardingState.PairAdapter
+		}
+	}
+
 	/** Repeats the failed phase when it is retryable (or the pairing dialog); otherwise does nothing. */
 	fun retry() {
 		synchronized(lock) {
@@ -172,6 +201,7 @@ class OnboardingMachine(
 				Phase.AUTHORIZE -> _state.value = OnboardingState.Authorizing // a new grant is requested: a used one is burned
 				Phase.INSTALL -> _state.value = OnboardingState.Installing(0, 0) // the enrollment is not repeated
 				Phase.PAIR -> return
+				Phase.PROMOTE -> _state.value = OnboardingState.Promoting
 			}
 			launch(phase)
 		}
@@ -183,7 +213,10 @@ class OnboardingMachine(
 			if (_state.value != OnboardingState.PairAdapter) return
 			val target = pi ?: return
 			val fp = target.deviceFp ?: return
-			known.save(fp, target.host)
+			if (futureUpdatesApproved) known.save(fp, pairingData?.wifiHost ?: target.host)
+			pairing.releaseWifi()
+			pairing.configure(null)
+			pairingData = null
 			_state.value = OnboardingState.Done
 		}
 	}
@@ -206,6 +239,7 @@ class OnboardingMachine(
 					Phase.AUTHORIZE -> authorize(token)
 					Phase.INSTALL -> install(token)
 					Phase.PAIR -> pair(token)
+					Phase.PROMOTE -> promote(token)
 				}
 			} catch (e: CancellationException) {
 				throw e
@@ -264,9 +298,25 @@ class OnboardingMachine(
 		}
 		ifCurrent(token) {
 			enrolledFp = fp
+			pairingData = outcome.pairing
+			pairing.configure(pairingData)
 			activationKey = null // not needed any more
 			outcome.warning?.let { w -> _notes.update { it + w } }
-			_state.value = OnboardingState.FirstSetup
+			when (outcome.step) {
+				"awaiting_install" -> _state.value = OnboardingState.FirstSetup
+				"installed" -> {
+					pairStep = 0
+					_state.value = OnboardingState.PairingPhone
+				}
+				"promoted" -> {
+					futureUpdatesApproved = true
+					_state.value = OnboardingState.PairAdapter
+				}
+				else -> {
+					failedPhase = Phase.AUTHORIZE
+					_state.value = OnboardingState.Failed("authorizing", false, "The Pi returned an unexpected enrollment result.")
+				}
+			}
 		}
 	}
 
@@ -294,6 +344,8 @@ class OnboardingMachine(
 		}
 		ifCurrent(token) {
 			pairStep = 0
+			pairingData = result.pairing
+			pairing.configure(pairingData)
 			_state.value = OnboardingState.PairingPhone
 		}
 	}
@@ -306,9 +358,9 @@ class OnboardingMachine(
 			val outcome = if (index == 0) pairing.bondBluetooth() else pairing.suggestWifi()
 			val live = when (outcome) {
 				StepOutcome.Done -> ifCurrent(token) { pairStep = index + 1 }
-				is StepOutcome.Unavailable -> ifCurrent(token) {
-					pairStep = index + 1
-					_notes.update { it + "$label skipped: ${outcome.why}" }
+				is StepOutcome.Unavailable -> {
+					ifCurrent(token) { _pairingIssue.value = "$label cannot continue yet: ${outcome.why}" }
+					return
 				}
 				StepOutcome.NotReady -> { ifCurrent(token) { _pairingIssue.value = "Pairing is not ready yet" }; return }
 				is StepOutcome.Cancelled -> { ifCurrent(token) { _pairingIssue.value = "$label was cancelled (${outcome.why}). Try again." }; return }
@@ -316,7 +368,24 @@ class OnboardingMachine(
 			}
 			if (!live) return
 		}
-		ifCurrent(token) { _state.value = OnboardingState.PairAdapter }
+		ifCurrent(token) { _state.value = OnboardingState.ConfirmUpdates }
+	}
+
+	private fun promote(token: Long) {
+		val target = synchronized(lock) { if (token != runToken) return; pi } ?: return
+		val fp = target.deviceFp ?: return fail(token, Phase.PROMOTE, "promotion", false, "The Pi has no vouched fingerprint.")
+		val host = pairingData?.wifiHost ?: target.host
+		val outcome = enroller.promote(host, fp, phoneBonded = true)
+		if (!outcome.ok) {
+			return fail(token, Phase.PROMOTE, "promotion", refusalRetryable(outcome),
+				outcome.error ?: "The Pi refused persistent update access (${outcome.step}).")
+		}
+		ifCurrent(token) {
+			futureUpdatesApproved = true
+			activationKey = null
+			outcome.warning?.let { w -> _notes.update { it + w } }
+			_state.value = OnboardingState.PairAdapter
+		}
 	}
 
 	private fun step(phase: Phase) = when (phase) {
@@ -324,6 +393,7 @@ class OnboardingMachine(
 		Phase.AUTHORIZE -> "authorizing"
 		Phase.INSTALL -> "installing"
 		Phase.PAIR -> "pairing"
+		Phase.PROMOTE -> "promotion"
 	}
 
 	private fun failFrom(token: Long, phase: Phase, e: Throwable) {

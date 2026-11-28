@@ -11,6 +11,8 @@ data class UpdateConfig(
 	val logRetentionDays: Int? = null,
 	val telemetryIntervalMs: Int? = null,
 	val telemetryEnabled: Boolean? = null,
+	/** Explicitly asks the Pi to switch wlan0 to the MIA-Car hotspot after installation; this drops its Wi-Fi uplink. */
+	val miaCarHotspot: Boolean? = null,
 ) {
 	/** What is wrong with this config, in the schema's terms; empty when it is valid. */
 	fun problems(): List<String> = buildList {
@@ -36,6 +38,10 @@ data class UpdateConfig(
 			out.append("telemetry:\n")
 			telemetryIntervalMs?.let { out.append("  interval_ms: ").append(it).append('\n') }
 			telemetryEnabled?.let { out.append("  enabled: ").append(it).append('\n') }
+		}
+		miaCarHotspot?.let {
+			out.append("network:\n")
+			out.append("  mia_car_hotspot: ").append(it).append('\n')
 		}
 		return out.toString()
 	}

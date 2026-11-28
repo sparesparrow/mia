@@ -1,7 +1,7 @@
 package cz.mia.app.core.onboarding
 
-import android.annotation.SuppressLint
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -10,31 +10,36 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import androidx.core.content.ContextCompat
+import cz.mia.app.core.update.PiPairingData
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * The real system dialogs of the PairingPhone step. Bluetooth: [BluetoothDevice.createBond] makes Android show its own
- * pairing dialog; the outcome is read from ACTION_BOND_STATE_CHANGED. The BLUETOOTH_CONNECT runtime permission (Android 12+)
- * is requested through [requestConnectPermission], which the screen implements with its permission launcher.
- *
- * [piBluetoothAddress] is where the Pi's Bluetooth address comes from. Nothing delivers it to the phone yet (ADR-0025
- * is silent), so the screen passes a source that answers null and the step then reports Unavailable instead of guessing.
- * Wi-Fi: the password the Pi generated is not delivered to the phone either, so [suggestWifi] is Unavailable.
- */
+/** The Android system dialogs for pairing with the Pi's grant-authorized Bluetooth and MIA-Car Wi-Fi. */
 class AndroidSystemPairing(
 	private val context: Context,
 	private val requestConnectPermission: suspend () -> Boolean,
+	private val requestWifiPermission: suspend () -> Boolean = { false },
 	private val piBluetoothAddress: () -> String? = { null },
 ) : SystemPairing {
+	@Volatile private var pairingData: PiPairingData? = null
+	@Volatile private var activeWifiCallback: ConnectivityManager.NetworkCallback? = null
 
-	@SuppressLint("MissingPermission") // checked in hasConnectPermission() before any call
+	override fun configure(data: PiPairingData?) {
+		pairingData = data
+	}
+
+	@SuppressLint("MissingPermission") // checked in hasConnectPermission() before any Bluetooth call
 	override suspend fun bondBluetooth(): StepOutcome {
-		// No address, no permission prompt: the prompt would not be used.
-		val address = piBluetoothAddress() ?: return StepOutcome.Unavailable("The Pi's Bluetooth address is not delivered to the phone yet")
+		val address = pairingData?.bluetoothAddress ?: piBluetoothAddress()
+			?: return StepOutcome.Unavailable("The Pi did not provide its Bluetooth address")
 		if (!hasConnectPermission() && !requestConnectPermission()) return StepOutcome.Cancelled("permission")
 		if (!hasConnectPermission()) return StepOutcome.Cancelled("permission")
 		val adapter: BluetoothAdapter = ContextCompat.getSystemService(context, BluetoothManager::class.java)?.adapter
@@ -49,11 +54,90 @@ class AndroidSystemPairing(
 		return withTimeoutOrNull(BOND_TIMEOUT_MS) { awaitBond(device) } ?: StepOutcome.Failed("Pairing timed out")
 	}
 
-	override suspend fun suggestWifi(): StepOutcome = StepOutcome.Unavailable("The Wi-Fi password is not delivered to the phone yet")
+	override suspend fun suggestWifi(): StepOutcome {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+			return StepOutcome.Unavailable("Android 10 or later is required for the approved Wi-Fi connection flow")
+		}
+		val data = pairingData ?: return StepOutcome.Unavailable("The Pi did not provide its hotspot credentials")
+		if (!hasWifiPermission() && !requestWifiPermission()) return StepOutcome.Cancelled("permission")
+		if (!hasWifiPermission()) return StepOutcome.Cancelled("permission")
+		val manager = ContextCompat.getSystemService(context, ConnectivityManager::class.java)
+			?: return StepOutcome.Unavailable("Android's Wi-Fi connection service is unavailable")
+		return withTimeoutOrNull(WIFI_TIMEOUT_MS) { requestWifi(manager, data) }
+			?: StepOutcome.Failed("The Wi-Fi connection was not completed before it timed out")
+	}
+
+	@SuppressLint("MissingPermission") // required Wi-Fi permission is checked before requestNetwork()
+	private suspend fun requestWifi(manager: ConnectivityManager, data: PiPairingData): StepOutcome =
+		suspendCancellableCoroutine { cont ->
+			val specifier = try {
+				WifiNetworkSpecifier.Builder()
+					.setSsid(data.wifiSsid)
+					.setWpa2Passphrase(data.wifiPassword)
+					.build()
+			} catch (_: IllegalArgumentException) {
+				cont.resume(StepOutcome.Failed("The Pi's Wi-Fi credentials are invalid"))
+				return@suspendCancellableCoroutine
+			}
+			val request = NetworkRequest.Builder()
+				.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+				.removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+				.setNetworkSpecifier(specifier)
+				.build()
+			lateinit var callback: ConnectivityManager.NetworkCallback
+			callback = object : ConnectivityManager.NetworkCallback() {
+				override fun onAvailable(network: Network) {
+					if (!cont.isActive) return
+					if (!manager.bindProcessToNetwork(network)) {
+						if (cont.isActive) cont.resume(StepOutcome.Failed("Android could not route MIA traffic over the Pi Wi-Fi"))
+						runCatching { manager.unregisterNetworkCallback(this) }
+						return
+					}
+					activeWifiCallback = this
+					cont.resume(StepOutcome.Done)
+				}
+
+				override fun onUnavailable() {
+					if (cont.isActive) cont.resume(StepOutcome.Cancelled("the Wi-Fi connection was declined"))
+					runCatching { manager.unregisterNetworkCallback(this) }
+				}
+
+				override fun onLost(network: Network) {
+					if (activeWifiCallback === this) {
+						manager.bindProcessToNetwork(null)
+						activeWifiCallback = null
+					}
+				}
+			}
+			cont.invokeOnCancellation {
+				if (activeWifiCallback !== callback) runCatching { manager.unregisterNetworkCallback(callback) }
+			}
+			try {
+				manager.requestNetwork(request, callback, WIFI_TIMEOUT_MS.toInt())
+			} catch (_: SecurityException) {
+				if (cont.isActive) cont.resume(StepOutcome.Cancelled("permission"))
+				runCatching { manager.unregisterNetworkCallback(callback) }
+			} catch (_: RuntimeException) {
+				if (cont.isActive) cont.resume(StepOutcome.Failed("Android could not request the Pi Wi-Fi network"))
+				runCatching { manager.unregisterNetworkCallback(callback) }
+			}
+		}
+
+	override fun releaseWifi() {
+		val manager = ContextCompat.getSystemService(context, ConnectivityManager::class.java) ?: return
+		manager.bindProcessToNetwork(null)
+		activeWifiCallback?.let { runCatching { manager.unregisterNetworkCallback(it) } }
+		activeWifiCallback = null
+	}
 
 	private fun hasConnectPermission(): Boolean =
 		Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
 			ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+	private fun hasWifiPermission(): Boolean = when {
+		Build.VERSION.SDK_INT >= 33 -> ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+		else -> ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+	}
 
 	@SuppressLint("MissingPermission")
 	private suspend fun awaitBond(device: BluetoothDevice): StepOutcome = suspendCancellableCoroutine { cont ->
@@ -77,7 +161,12 @@ class AndroidSystemPairing(
 				}
 			}
 		}
-		context.registerReceiver(receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED))
+		ContextCompat.registerReceiver(
+			context,
+			receiver,
+			IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+			ContextCompat.RECEIVER_EXPORTED,
+		)
 		cont.invokeOnCancellation { runCatching { context.unregisterReceiver(receiver) } }
 		if (!device.createBond() && cont.isActive) {
 			runCatching { context.unregisterReceiver(receiver) }
@@ -87,5 +176,6 @@ class AndroidSystemPairing(
 
 	private companion object {
 		const val BOND_TIMEOUT_MS = 90_000L
+		const val WIFI_TIMEOUT_MS = 120_000L
 	}
 }

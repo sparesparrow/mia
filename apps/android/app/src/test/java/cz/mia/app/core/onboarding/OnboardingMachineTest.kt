@@ -1,6 +1,6 @@
 package cz.mia.app.core.onboarding
 
-// @req REQ-ONB-008
+// @req REQ-ONB-008 REQ-ONB-012
 
 import com.google.gson.JsonParser
 import cz.mia.app.core.update.PackageBuilder
@@ -63,10 +63,17 @@ class OnboardingMachineTest {
 	private class FakeEnroller(var outcome: EnrollOutcome) : EnrollTransport {
 		val requests = mutableListOf<Pair<String, String>>()
 		val pins = mutableListOf<String>()
+		var promoteCalls = 0
+		var promoteOutcome = EnrollOutcome(true, "promoted", null, null)
 		override fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome {
 			requests += host to requestJson
 			pins += expectedFp
 			return outcome
+		}
+		override fun promote(host: String, expectedFp: String, phoneBonded: Boolean): EnrollOutcome {
+			promoteCalls++
+			pins += expectedFp
+			return promoteOutcome
 		}
 	}
 
@@ -95,7 +102,7 @@ class OnboardingMachineTest {
 		val store = KnownPiStore(storage)
 		val auth = FakeAuth(Result.success(Grant(grantJson, "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----", "pro", 1_900_000_000L)))
 		val discovery = FakeDiscovery(Result.success(listOf(pi)))
-		val enroller = FakeEnroller(EnrollOutcome(true, "enrolled", null, null))
+		val enroller = FakeEnroller(EnrollOutcome(true, "awaiting_install", null, null))
 		val installer = FakeInstaller(UpdateResult(true, "done", "2.3.0", null))
 		val pairing = FakePairing(mutableListOf(StepOutcome.Done), mutableListOf(StepOutcome.Done))
 		val machine = OnboardingMachine(
@@ -120,11 +127,31 @@ class OnboardingMachineTest {
 		assertEquals(listOf(UpdateConfig(deviceName = "Audi A4")), r.installer.installs)
 		assertTrue(r.store.known().isEmpty()) // not before Done
 		r.machine.resume()
+		assertEquals(OnboardingState.ConfirmUpdates, r.machine.state.value)
+		r.machine.approveFutureUpdates()
 		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
+		assertEquals(1, r.enroller.promoteCalls)
 		r.machine.finishAdapterStep()
 		assertEquals(OnboardingState.Done, r.machine.state.value)
 		assertEquals(listOf(KnownPi(piFp, "192.168.4.1")), r.store.known())
 		assertEquals(listOf(Triple(secretKey, piFp, phoneKey)), r.auth.calls)
+	}
+
+	@Test
+	fun installedEnrollmentResumesWithoutReinstallAndRequiresAnExplicitUpdateConsent() = runTest {
+		val r = Rig(this)
+		r.enroller.outcome = EnrollOutcome(true, "installed", null, null)
+		r.toFirstSetup()
+		assertEquals(OnboardingState.PairingPhone, r.machine.state.value)
+		assertTrue(r.installer.installs.isEmpty())
+		r.machine.resume()
+		assertEquals(OnboardingState.ConfirmUpdates, r.machine.state.value)
+		r.machine.skipFutureUpdates()
+		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
+		r.machine.finishAdapterStep()
+		assertEquals(OnboardingState.Done, r.machine.state.value)
+		assertTrue(r.store.known().isEmpty())
+		assertEquals(0, r.enroller.promoteCalls)
 	}
 
 	@Test
@@ -192,7 +219,7 @@ class OnboardingMachineTest {
 		r.machine.retry() // same step again, not the Wi-Fi one
 		assertEquals(2, r.pairing.bluetoothCalls)
 		assertEquals(1, r.pairing.wifiCalls)
-		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
+		assertEquals(OnboardingState.ConfirmUpdates, r.machine.state.value)
 		assertEquals(null, r.machine.pairingIssue.value)
 	}
 
@@ -210,21 +237,21 @@ class OnboardingMachineTest {
 		r.machine.resume() // the screen's button: same dialog again
 		assertEquals(2, r.pairing.bluetoothCalls)
 		assertEquals(1, r.pairing.wifiCalls)
-		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
+		assertEquals(OnboardingState.ConfirmUpdates, r.machine.state.value)
 		assertEquals(null, r.machine.pairingIssue.value)
 		assertEquals(1, r.enroller.requests.size)
 	}
 
 	@Test
-	fun unavailableWifiIsSkippedAndShownNotFatal() = runTest {
+	fun unavailableWifiBlocksCompletionAndShowsTheReason() = runTest {
 		val r = Rig(this)
 		r.pairing.wifi.clear()
 		r.pairing.wifi += StepOutcome.Unavailable("no password delivered")
 		r.toFirstSetup()
 		r.machine.submitFirstSetup(UpdateConfig())
 		r.machine.resume()
-		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
-		assertTrue(r.machine.notes.value.single().contains("Wi-Fi skipped"))
+		assertEquals(OnboardingState.PairingPhone, r.machine.state.value)
+		assertTrue(r.machine.pairingIssue.value.orEmpty().contains("Wi-Fi cannot continue"))
 	}
 
 	@Test
@@ -238,7 +265,7 @@ class OnboardingMachineTest {
 		assertTrue(r.machine.state.value is OnboardingState.Failed)
 		assertEquals(before, r.store.known())
 		// 2. the install fails
-		r.enroller.outcome = EnrollOutcome(true, "enrolled", null, null)
+		r.enroller.outcome = EnrollOutcome(true, "awaiting_install", null, null)
 		r.machine.retry()
 		assertEquals(OnboardingState.FirstSetup, r.machine.state.value)
 		r.installer.result = UpdateResult(false, "verify", null, "bad checksum")
@@ -274,7 +301,7 @@ class OnboardingMachineTest {
 		// (`key: value`, one level of sections) is checked against the schema's properties, required, types and limits.
 		val schema = JsonParser.parseString(schemaFile().readText()).asJsonObject
 		val props = schema.getAsJsonObject("properties")
-		for (config in listOf(UpdateConfig(), UpdateConfig("Audi A4", "info", 14, 500, true), UpdateConfig(logLevel = "debug"))) {
+		for (config in listOf(UpdateConfig(), UpdateConfig("Audi A4", "info", 14, 500, true), UpdateConfig(logLevel = "debug"), UpdateConfig(miaCarHotspot = true))) {
 			val doc = parseYaml(config.toYaml())
 			schema.getAsJsonArray("required").forEach { assertTrue("required ${it.asString}", doc.containsKey(it.asString)) }
 			for ((key, value) in doc) {
@@ -344,7 +371,7 @@ class OnboardingMachineTest {
 		val failed = r.machine.state.value as OnboardingState.Failed
 		assertTrue(failed.retryable)
 		assertEquals(1, r.auth.calls.size)
-		r.enroller.outcome = EnrollOutcome(true, "enrolled", null, null)
+		r.enroller.outcome = EnrollOutcome(true, "awaiting_install", null, null)
 		r.machine.retry()
 		assertEquals(2, r.auth.calls.size)
 		assertEquals(2, r.enroller.requests.size)
@@ -429,14 +456,14 @@ class OnboardingMachineTest {
 		assertTrue(r.machine.notes.value.isEmpty()) // not skipped
 		slot.attach(r.pairing)
 		r.machine.resume()
-		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
+		assertEquals(OnboardingState.ConfirmUpdates, r.machine.state.value)
 		assertEquals(null, r.machine.pairingIssue.value)
 		assertEquals(1, r.pairing.bluetoothCalls)
 		assertEquals(1, r.pairing.wifiCalls)
 	}
 
 	@Test
-	fun unavailableReturnedByAnAttachedImplementationStillSkipsWithANote() = runTest {
+	fun unavailableReturnedByAnAttachedImplementationBlocksCompletion() = runTest {
 		val slot = PairingSlot()
 		val r = Rig(this, slot)
 		r.pairing.bluetooth.clear()
@@ -445,8 +472,8 @@ class OnboardingMachineTest {
 		r.toFirstSetup()
 		r.machine.submitFirstSetup(UpdateConfig())
 		r.machine.resume()
-		assertEquals(OnboardingState.PairAdapter, r.machine.state.value)
-		assertTrue(r.machine.notes.value.single().contains("Bluetooth skipped"))
+		assertEquals(OnboardingState.PairingPhone, r.machine.state.value)
+		assertTrue(r.machine.pairingIssue.value.orEmpty().contains("Bluetooth cannot continue"))
 	}
 
 	@Test
@@ -485,7 +512,7 @@ class OnboardingMachineTest {
 		val discoveryResults = mutableListOf<List<FoundPi>>()
 		val entered = CountDownLatch(1)
 		val release = CountDownLatch(1)
-		var blockedOutcome = EnrollOutcome(true, "enrolled", null, null)
+		var blockedOutcome = EnrollOutcome(true, "awaiting_install", null, null)
 		val enrolledHosts = java.util.Collections.synchronizedList(mutableListOf<String>())
 		val installedPis = java.util.Collections.synchronizedList(mutableListOf<FoundPi>())
 		val grantRefusedFor = mutableSetOf<String>()
@@ -507,7 +534,7 @@ class OnboardingMachineTest {
 					entered.countDown()
 					assertTrue(release.await(10, TimeUnit.SECONDS))
 					blockedOutcome
-				} else EnrollOutcome(true, "enrolled", null, null)
+				} else EnrollOutcome(true, "awaiting_install", null, null)
 			},
 			installer = InstallPort { target, _, _, _ -> installedPis += target; UpdateResult(true, "done", "2.3.0", null) },
 			pairing = FakePairing(mutableListOf(StepOutcome.Done), mutableListOf(StepOutcome.Done)),

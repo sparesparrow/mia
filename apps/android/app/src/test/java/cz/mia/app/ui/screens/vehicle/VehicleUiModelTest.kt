@@ -20,6 +20,8 @@ class VehicleUiModelTest {
 		OnboardingState.Installing(0, 0),
 		OnboardingState.Installing(3, 12),
 		OnboardingState.PairingPhone,
+		OnboardingState.ConfirmUpdates,
+		OnboardingState.Promoting,
 		OnboardingState.PairAdapter,
 		OnboardingState.Done,
 		OnboardingState.Failed("finding_pi", true, "The server could not be reached."),
@@ -51,6 +53,9 @@ class VehicleUiModelTest {
 		val adapter = uiModelFor(OnboardingState.PairAdapter)
 		assertEquals("Pair vehicle", adapter.title)
 		assertEquals("Skip", adapter.secondaryLabel)
+		val consent = uiModelFor(OnboardingState.ConfirmUpdates)
+		assertEquals("Allow future updates", consent.primaryLabel)
+		assertEquals("Not now", consent.secondaryLabel)
 		assertEquals("Install MIA on a car", uiModelFor(OnboardingState.Welcome).title)
 	}
 

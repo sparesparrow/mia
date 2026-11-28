@@ -1,6 +1,7 @@
 package cz.mia.app.core.onboarding
 
 import com.google.gson.JsonParser
+import cz.mia.app.core.update.PiPairingData
 import java.io.IOException
 import java.security.KeyPair
 import java.security.PrivateKey
@@ -12,7 +13,13 @@ import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.keyprovider.KeyProvider
 
 /** What `mia-enroll` reported on its last stdout line: {"ok","step","error"[,"warning"]}. */
-data class EnrollOutcome(val ok: Boolean, val step: String, val error: String?, val warning: String?) {
+data class EnrollOutcome(
+	val ok: Boolean,
+	val step: String,
+	val error: String?,
+	val warning: String?,
+	val pairing: PiPairingData? = null,
+) {
 	companion object {
 		/** The last line that is a JSON object wins; earlier lines (banners, noise) are ignored. */
 		fun parse(stdout: String, exitStatus: Int? = null): EnrollOutcome {
@@ -26,6 +33,7 @@ data class EnrollOutcome(val ok: Boolean, val step: String, val error: String?, 
 					step = json.get("step").asString,
 					error = text("error"),
 					warning = text("warning"),
+					pairing = json.getAsJsonObject("pairing")?.let(PiPairingData::parse),
 				)
 			} catch (e: RuntimeException) {
 				EnrollOutcome(false, "bad_result", "The Pi's result could not be read.", null)
@@ -34,10 +42,14 @@ data class EnrollOutcome(val ok: Boolean, val step: String, val error: String?, 
 	}
 }
 
-/** Sends the enroll request to the Pi and returns its answer. Blocking; never throws for network failures. */
+/** Sends staged-enrollment requests and the separately authorized promotion action over pinned SSH. */
 fun interface EnrollTransport {
 	/** [expectedFp] is the host-key fingerprint the auth server vouched for ([FoundPi.deviceFp]); the Pi must present it. */
 	fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome
+
+	/** Uses the phone-key-only `mia-promote` account, whose sole SSH key is installed after the first package succeeds. */
+	fun promote(host: String, expectedFp: String, phoneBonded: Boolean = true): EnrollOutcome =
+		EnrollOutcome(false, "unavailable", "Persistent update access is not supported by this transport.", null)
 }
 
 /**
@@ -64,20 +76,30 @@ class FingerprintPinVerifier(private val expectedFp: String) : HostKeyVerifier {
  * the command text is only a label. The request holds the signed grant: it is never logged and never put in an error.
  */
 class SshEnroller(private val keys: KeyPair) : EnrollTransport {
-	override fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome {
+	override fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome =
+		execute(host, expectedFp, "mia-enroll", "mia-enroll", requestJson)
+
+	override fun promote(host: String, expectedFp: String, phoneBonded: Boolean): EnrollOutcome =
+		execute(host, expectedFp, "mia-promote", "mia-enroll --promote", "{\"bonded\":$phoneBonded}")
+
+	private fun execute(host: String, expectedFp: String, user: String, commandText: String, requestJson: String?): EnrollOutcome {
 		val client = newEd25519SshClient()
 		try {
 			client.addHostKeyVerifier(FingerprintPinVerifier(expectedFp))
 			client.connectTimeout = TIMEOUT_MS
 			client.timeout = TIMEOUT_MS
 			client.connect(host, 22)
-			client.authPublickey("mia-enroll", provider())
+			client.authPublickey(user, provider())
 			client.startSession().use { session ->
-				val command = session.exec("mia-enroll")
-				val out = command.outputStream
-				out.write((requestJson.trim() + "\n").toByteArray(Charsets.UTF_8))
-				out.flush()
-				out.close() // EOF: the Pi starts checking
+				val command = session.exec(commandText)
+				if (requestJson != null) {
+					val out = command.outputStream
+					out.write((requestJson.trim() + "\n").toByteArray(Charsets.UTF_8))
+					out.flush()
+					out.close() // EOF: the Pi starts checking
+				} else {
+					command.outputStream.close()
+				}
 				val stdout = command.inputStream.bufferedReader().readText()
 				command.join(TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
 				return EnrollOutcome.parse(stdout, command.exitStatus)

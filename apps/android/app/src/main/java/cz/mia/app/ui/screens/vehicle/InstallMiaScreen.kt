@@ -1,6 +1,7 @@
 package cz.mia.app.ui.screens.vehicle
 
 import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +70,13 @@ fun InstallMiaScreen(modifier: Modifier = Modifier) {
 			onSecondary = {},
 			modifier = modifier.fillMaxSize().padding(16.dp),
 		)
+		OnboardingState.ConfirmUpdates -> PairVehicleStep(
+			ui, issue = null, notes,
+			onPrimary = vm::approveFutureUpdates,
+			onSecondary = vm::skipFutureUpdates,
+			modifier = modifier.fillMaxSize().padding(16.dp),
+		)
+		OnboardingState.Promoting -> Plain(ui, notes, onPrimary = {}, onSecondary = {}, modifier = modifier)
 		OnboardingState.PairAdapter -> PairAdapter(ui, notes, onFinish = vm::finishAdapterStep, modifier = modifier)
 		OnboardingState.Done -> Done(ui, notes, pis = remember { vm.knownPis().map { it.host } }, onAnother = vm::restart, modifier = modifier)
 		else -> Plain(
@@ -90,8 +99,12 @@ fun InstallMiaScreen(modifier: Modifier = Modifier) {
 private fun AttachSystemPairing(vm: OnboardingViewModel) {
 	val context = LocalContext.current
 	val pending = remember { AtomicReference<CompletableDeferred<Boolean>?>(null) }
+	val pendingWifi = remember { AtomicReference<CompletableDeferred<Boolean>?>(null) }
 	val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
 		pending.getAndSet(null)?.complete(granted)
+	}
+	val wifiLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+		pendingWifi.getAndSet(null)?.complete(results.values.all { it })
 	}
 	val pairing = remember(context) {
 		AndroidSystemPairing(
@@ -103,6 +116,17 @@ private fun AttachSystemPairing(vm: OnboardingViewModel) {
 				withContext(Dispatchers.Main) { launcher.launch(Manifest.permission.BLUETOOTH_CONNECT) }
 				answer.await()
 			},
+			requestWifiPermission = {
+				val answer = CompletableDeferred<Boolean>()
+				pendingWifi.set(answer)
+				val permissions = if (Build.VERSION.SDK_INT >= 33) {
+					arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+				} else {
+					arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+				}
+				withContext(Dispatchers.Main) { wifiLauncher.launch(permissions) }
+				answer.await()
+			},
 		)
 	}
 	DisposableEffect(vm, pairing) {
@@ -111,6 +135,7 @@ private fun AttachSystemPairing(vm: OnboardingViewModel) {
 			vm.attachPairing(null)
 			// A permission request still open must not leave the wizard waiting forever.
 			pending.getAndSet(null)?.complete(false)
+			pendingWifi.getAndSet(null)?.complete(false)
 		}
 	}
 }
@@ -154,21 +179,28 @@ private fun FirstSetup(ui: VehicleUi, problems: List<String>, notes: List<String
 	var level by rememberSaveable { mutableStateOf("") }
 	var retention by rememberSaveable { mutableStateOf("") }
 	var interval by rememberSaveable { mutableStateOf("") }
+	var enableHotspot by rememberSaveable { mutableStateOf(false) }
 	StepColumn(ui, notes, modifier) {
 		OutlinedTextField(name, { name = it }, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth())
 		OutlinedTextField(level, { level = it }, label = { Text("Log level (${UpdateConfig.LEVELS.joinToString("/")})") }, modifier = Modifier.fillMaxWidth())
 		OutlinedTextField(retention, { retention = it }, label = { Text("Log retention days (1-90)") }, modifier = Modifier.fillMaxWidth())
 		OutlinedTextField(interval, { interval = it }, label = { Text("Telemetry interval ms (100-60000)") }, modifier = Modifier.fillMaxWidth())
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			Checkbox(checked = enableHotspot, onCheckedChange = { enableHotspot = it })
+			Text("Enable MIA-Car Wi-Fi on the Pi after install. This replaces the Pi's current Wi-Fi connection and may disconnect it from your router.")
+		}
+		if (!enableHotspot) Text("Enable MIA-Car Wi-Fi to continue phone pairing.", color = MaterialTheme.colorScheme.error)
 		problems.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
 		Buttons(
 			ui,
 			onPrimary = {
-				onInstall(
+				if (enableHotspot) onInstall(
 					UpdateConfig(
 						deviceName = name.trim().ifEmpty { null },
 						logLevel = level.trim().ifEmpty { null },
 						logRetentionDays = number(retention),
 						telemetryIntervalMs = number(interval),
+						miaCarHotspot = true,
 					)
 				)
 			},

@@ -40,6 +40,8 @@ class SshUploader(
 	private val hostKeys: HostKeyVerifier,
 	/** Builds the SSH client; the onboarding wizard passes one that offers only ssh-ed25519 host keys. */
 	private val newClient: () -> SSHClient = { SSHClient() },
+	/** Normal updates use mia-update; the first phone-led install uses the one-action mia-bootstrap account. */
+	private val username: String = "mia-update",
 ) {
 	fun upload(host: String, keys: KeyPair, pkg: ByteArray, onProgress: (sent: Int, total: Int) -> Unit): UpdateResult {
 		// sshj needs the full BouncyCastle, not the cut-down copy Android ships under the same name.
@@ -50,7 +52,7 @@ class SshUploader(
 			client.addHostKeyVerifier(hostKeys)
 			client.connectTimeout = 10_000
 			client.connect(host, 22)
-			client.authPublickey("mia-update", provider(keys))
+			client.authPublickey(username, provider(keys))
 			client.startSession().use { session ->
 				val command = session.exec("mia-apply-update")
 				val out = command.outputStream

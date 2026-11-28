@@ -1,6 +1,6 @@
 package cz.mia.app.core.onboarding
 
-// @req REQ-ONB-008
+// @req REQ-ONB-008 REQ-ONB-012
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,8 +22,8 @@ class SshEnrollerTest {
 	@Test
 	fun parseTakesTheLastJsonLineAndIgnoresNoise() {
 		val out = "Welcome to MIA\n{\"ok\": false, \"step\": \"early\", \"error\": \"old\"}\nwarning: x\n" +
-			"{\"ok\": true, \"step\": \"enrolled\", \"error\": null, \"warning\": \"registry busy\"}\n\n"
-		assertEquals(EnrollOutcome(true, "enrolled", null, "registry busy"), EnrollOutcome.parse(out, 0))
+			"{\"ok\": true, \"step\": \"awaiting_install\", \"error\": null, \"warning\": \"registry busy\"}\n\n"
+		assertEquals(EnrollOutcome(true, "awaiting_install", null, "registry busy"), EnrollOutcome.parse(out, 0))
 	}
 
 	@Test
@@ -36,6 +36,19 @@ class SshEnrollerTest {
 		assertEquals("no_result", EnrollOutcome.parse("banner only\n", 0).step)
 		assertEquals("bad_result", EnrollOutcome.parse("{not json", 0).step)
 		assertEquals("bad_result", EnrollOutcome.parse("{\"step\": \"x\"}", 0).step)
+	}
+
+	@Test
+	fun pairingCredentialsAreAcceptedFromThePinnedResponseButPasswordIsRedacted() {
+		val password = "mIA-Car-secret-1234"
+		val out = """{"ok":true,"step":"installed","error":null,"pairing":{"bluetooth_address":"AA:BB:CC:DD:EE:FF","wifi_ssid":"MIA-Car","wifi_password":"$password","wifi_host":"192.168.4.1"}}"""
+		val parsed = EnrollOutcome.parse(out, 0)
+		assertTrue(parsed.ok)
+		assertEquals("AA:BB:CC:DD:EE:FF", parsed.pairing?.bluetoothAddress)
+		assertEquals(password, parsed.pairing?.wifiPassword)
+		assertFalse(parsed.toString().contains(password))
+		val malformed = EnrollOutcome.parse(out.replace("192.168.4.1", "not a host"), 0)
+		assertNull(malformed.pairing)
 	}
 
 	@Test

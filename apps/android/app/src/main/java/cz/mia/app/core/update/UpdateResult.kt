@@ -3,7 +3,13 @@ package cz.mia.app.core.update
 import com.google.gson.JsonParser
 
 /** The Pi's answer: the last JSON line mia-apply-update prints. */
-data class UpdateResult(val ok: Boolean, val step: String, val version: String?, val error: String?) {
+data class UpdateResult(
+	val ok: Boolean,
+	val step: String,
+	val version: String?,
+	val error: String?,
+	val pairing: PiPairingData? = null,
+) {
 	companion object {
 		fun parse(stdout: String, exitStatus: Int?): UpdateResult {
 			val line = stdout.lineSequence().map { it.trim() }.lastOrNull { it.startsWith("{") }
@@ -15,6 +21,7 @@ data class UpdateResult(val ok: Boolean, val step: String, val version: String?,
 					step = json.get("step").asString,
 					version = json.get("version")?.takeUnless { it.isJsonNull }?.asString,
 					error = json.get("error")?.takeUnless { it.isJsonNull }?.asString,
+					pairing = json.getAsJsonObject("pairing")?.let(PiPairingData::parse),
 				)
 			} catch (e: RuntimeException) {
 				UpdateResult(false, "bad_result", null, "The Pi's result could not be read")

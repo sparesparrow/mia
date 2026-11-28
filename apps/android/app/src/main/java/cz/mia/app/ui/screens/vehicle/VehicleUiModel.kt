@@ -42,7 +42,7 @@ fun uiModelFor(state: OnboardingState): VehicleUi = when (state) {
 	)
 	OnboardingState.FirstSetup -> VehicleUi(
 		INSTALL_TITLE,
-		"Choose the first settings for your Pi. You can leave a field empty to use the default.",
+		"Choose the first settings for your Pi. Leave a field empty to use the default. The MIA-Car hotspot option replaces the Pi's current Wi-Fi connection so this phone can join it.",
 		"Install", null, busy = false,
 	)
 	is OnboardingState.Installing -> VehicleUi(
@@ -55,8 +55,19 @@ fun uiModelFor(state: OnboardingState): VehicleUi = when (state) {
 		PAIR_TITLE,
 		"Android may ask for permission or confirmation to pair Bluetooth and to add the MIA Wi-Fi network. " +
 			"These prompts come from Android. If you cancel one you can try again here. " +
-			"If the Pi has not provided its Bluetooth or Wi-Fi details yet, that step is skipped with a note.",
+			"Both connections must finish before setup can continue.",
 		"Continue", null, busy = false,
+	)
+	OnboardingState.ConfirmUpdates -> VehicleUi(
+		PAIR_TITLE,
+		"Allow this phone to install future updates on the Pi? This gives the saved phone key administrator-level update access. " +
+			"If you choose Not now, the Pi will not be saved on this phone.",
+		"Allow future updates", "Not now", busy = false,
+	)
+	OnboardingState.Promoting -> VehicleUi(
+		PAIR_TITLE,
+		"Enabling future updates on your Pi",
+		null, null, busy = true,
 	)
 	OnboardingState.PairAdapter -> VehicleUi(
 		PAIR_TITLE,

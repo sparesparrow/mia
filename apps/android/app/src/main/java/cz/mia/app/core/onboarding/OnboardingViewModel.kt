@@ -66,7 +66,13 @@ class OnboardingViewModel @Inject constructor(
 				Result.success(PiDiscovery(MdnsApiSource(mdns), SshHostKeyReader(), trustedDeviceFps = { trusted }).find(SCAN_MS))
 			}
 		},
-		enroller = EnrollTransport { host, expectedFp, request -> SshEnroller(keys.keyPair()).enroll(host, expectedFp, request) },
+		enroller = object : EnrollTransport {
+			override fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome =
+				SshEnroller(keys.keyPair()).enroll(host, expectedFp, requestJson)
+
+			override fun promote(host: String, expectedFp: String, phoneBonded: Boolean): EnrollOutcome =
+				SshEnroller(keys.keyPair()).promote(host, expectedFp, phoneBonded)
+		},
 		installer = InstallPort { pi, config, onProgress, onNote -> install(pi, config, onProgress, onNote) },
 		pairing = pairingSlot,
 		known = knownStore,
@@ -112,7 +118,8 @@ class OnboardingViewModel @Inject constructor(
 			return UpdateResult(false, "download", null, ReleaseUnavailable.MESSAGE)
 		}
 		// Same pin as the enroll step (the fingerprint the machine holds for this Pi), ed25519 host keys only.
-		return SshUploader(FingerprintPinVerifier(fp), ::newEd25519SshClient).upload(pi.host, keys.keyPair(), pkg, onProgress)
+		return SshUploader(FingerprintPinVerifier(fp), ::newEd25519SshClient, username = "mia-bootstrap")
+			.upload(pi.host, keys.keyPair(), pkg, onProgress)
 	}
 
 	private companion object {

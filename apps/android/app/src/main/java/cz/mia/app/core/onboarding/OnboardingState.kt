@@ -18,6 +18,9 @@ sealed interface OnboardingState {
 
 	/** Bluetooth bond and Wi-Fi suggestion: each needs a system dialog the user approves. */
 	object PairingPhone : OnboardingState
+	/** Explicit consent before keeping this phone's key as a root-equivalent Pi updater credential. */
+	object ConfirmUpdates : OnboardingState
+	object Promoting : OnboardingState
 	object PairAdapter : OnboardingState
 	object Done : OnboardingState
 
