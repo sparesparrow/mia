@@ -161,6 +161,73 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
         "params": {"mode": "on", "brightness": 128},
         "response_template": "_format_led_on",
     }),
+
+    # ── Audio routing (ADR-0030) ───────────────────────────────────────
+    # The phone routes come before the car ones: on a tie the first route wins.
+    ("which speaker is in use", [
+        {"which", "what", "where"},
+        {"speaker", "output", "microphone", "audio"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "GET",
+        "params": {},
+        "response_template": "_format_audio_route",
+    }),
+
+    ("pair a bluetooth speaker", [
+        {"pair", "pairing"},
+        {"speaker", "headset", "headphones", "bluetooth"},
+    ], {
+        "endpoint": "/audio/bluetooth/pair",
+        "method": "POST",
+        "params": {},
+        "response_template": "_format_bt_pair",
+        "timeout": 10.0,
+    }),
+
+    ("use the phone speaker", [
+        {"phone"},
+        {"speaker", "speak", "talk"},
+        {"use", "switch", "through"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"reply_output": "phone_speaker"},
+        "response_template": "_format_reply_output",
+    }),
+
+    ("use the car speaker", [
+        {"car", "bluetooth speaker", "local", "own speaker"},
+        {"speaker", "speakers"},
+        {"use", "switch", "back"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"reply_output": "pi_speaker"},
+        "response_template": "_format_reply_output",
+    }),
+
+    ("use the bluetooth microphone", [
+        {"bluetooth", "headset"},
+        {"microphone", "mic"},
+        {"use", "switch", "listen"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"mic_transport": "bluetooth"},
+        "response_template": "_format_mic",
+    }),
+
+    ("use the phone microphone", [
+        {"phone"},
+        {"microphone", "mic"},
+        {"use", "switch", "listen"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"mic_transport": "wifi"},
+        "response_template": "_format_mic",
+    }),
 ]
 
 
@@ -261,6 +328,50 @@ def _format_led_on(data: dict) -> str:
     return f"Lights turned on at brightness {brightness}."
 
 
+def _spoken_output(data: dict) -> str:
+    return ((data.get("route") or {}).get("output") or {}).get("spoken") or "Pi speaker"
+
+
+def _spoken_mic(data: dict) -> str:
+    effective = (data.get("effective") or {}).get("mic_transport")
+    local = (data.get("route") or {}).get("input")
+    if effective == "bluetooth":
+        return "the Bluetooth microphone"
+    if local:
+        return "the phone microphone when it streams, otherwise the USB microphone"
+    return "the phone microphone"
+
+
+def _format_audio_route(data: dict) -> str:
+    return f"I'm speaking through the {_spoken_output(data)}, and listening to {_spoken_mic(data)}."
+
+
+def _format_bt_pair(data: dict) -> str:
+    state = (data.get("pairing") or {}).get("state")
+    if state in ("searching", "pairing"):
+        return "Looking for a speaker or headset in pairing mode. I'll say when it's connected."
+    return "A pairing is already running. I'll say when it's done."
+
+
+def _format_reply_output(data: dict) -> str:
+    chosen = data.get("reply_output")
+    effective = (data.get("effective") or {}).get("reply_output")
+    if chosen == "phone_speaker" and effective != "phone_speaker":
+        return (
+            "Okay. The phone speaks my replies while the MIA app's voice screen is open. "
+            f"Until then I use the {_spoken_output(data)}."
+        )
+    return f"Okay, using the {_spoken_output(data)}."
+
+
+def _format_mic(data: dict) -> str:
+    chosen = data.get("mic_transport")
+    effective = (data.get("effective") or {}).get("mic_transport")
+    if chosen == "bluetooth" and effective != "bluetooth":
+        return "Okay. No Bluetooth microphone is connected yet. I'll switch to it when one connects."
+    return f"Okay, listening to {_spoken_mic(data)}."
+
+
 # ── Formatter Lookup ─────────────────────────────────────────────────────
 FORMATTERS = {
     "_format_status": _format_status,
@@ -270,17 +381,28 @@ FORMATTERS = {
     "_format_features": _format_features,
     "_format_led_off": _format_led_off,
     "_format_led_on": _format_led_on,
+    "_format_audio_route": _format_audio_route,
+    "_format_bt_pair": _format_bt_pair,
+    "_format_reply_output": _format_reply_output,
+    "_format_mic": _format_mic,
 }
 
 
 # ── API Client ────────────────────────────────────────────────────────────
 
-def call_api(endpoint: str, method: str = "GET", params: dict = None) -> Optional[dict]:
+def api_headers() -> Dict[str, str]:
+    """The Pi's own API key from ``/etc/mia/environment``: with auth on, every route but /health needs it."""
+    key = os.environ.get("MIA_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
+
+
+def call_api(endpoint: str, method: str = "GET", params: dict = None, timeout: float = 5.0) -> Optional[dict]:
     """Call the FastAPI endpoint and return the JSON response."""
     url = f"{API_BASE_URL}{endpoint}"
+    headers = api_headers()
     try:
         if HTTP_AVAILABLE:
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=timeout, headers=headers) as client:
                 if method == "GET":
                     r = client.get(url)
                 elif method == "PUT":
@@ -294,12 +416,12 @@ def call_api(endpoint: str, method: str = "GET", params: dict = None) -> Optiona
         else:
             import urllib.request
             import urllib.error
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers)
             if method in ("PUT", "POST") and params:
                 req.data = json.dumps(params).encode()
                 req.add_header("Content-Type", "application/json")
                 req.method = method
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read())
     except Exception as e:
         logger.error(f"API call failed: {method} {url} — {e}")
@@ -313,7 +435,8 @@ def _execute_action(action: Dict[str, Any]) -> str:
     api_result = call_api(
         action["endpoint"],
         action["method"],
-        action.get("params")
+        action.get("params"),
+        timeout=float(action.get("timeout", 5.0)),
     )
     if api_result is None:
         return "Sorry, I couldn't reach the system right now."

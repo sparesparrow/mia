@@ -361,20 +361,89 @@ requirements:
   not_proven: No phone and no Pi have exercised the merged flow together. Unit tests verify feature-off, auth, format, size, queue and source-selection behavior; CI verifies the API and capture changes compile. The ZeroMQ hop from the API to audio_capture is tested only up to the push; the capture service's PULL side runs only in its own thread on the Pi. Latency, jitter and echo (the phone hears the Pi's speaker) are unmeasured and MIC_TAIL_SEC is a guess. The mic open/muted text frames to the phone are not sent. Audio crosses the car Wi-Fi in clear text (ADR-0016).
 - id: REQ-VOICE-030
   title: Audio routing settings owned by the Pi
-  statement: The Pi shall store where the microphone comes from and where replies are heard, report what it can really do, and refuse a choice it cannot serve.
+  statement: The Pi shall store where the microphone comes from and where replies are heard, report what it can really do and what it uses right now, and refuse a choice it cannot serve.
   evidence: implemented_and_ci_tested
   acceptance:
-  - GET /audio/settings returns the stored choice, the effective choice and a capabilities map
-  - Bluetooth microphone, Bluetooth to phone and phone speaker are reported unavailable and a request for them is refused with 409 and not stored
+  - GET /audio/settings returns the stored choice, the effective choice, a capabilities map, the current output and input route and the devices found
+  - The Bluetooth microphone is accepted only while BlueALSA answers and is effective only while a Bluetooth microphone is connected; the phone speaker is accepted and is effective only while the phone's voice console is connected; Bluetooth to phone stays refused with 409 and is not stored
   - The choice is kept in audio_settings.json in MIA_STATE_DIR and a damaged file gives the defaults
   - The voice settings file is never rewritten by this endpoint
   implemented_in:
   - apps/rpi-backend/py-api/api/routers/audio_settings.py
+  - apps/rpi-backend/py-api/services/audio_route.py
   - apps/rpi-backend/py-api/api/main.py
   decisions:
+  - ADR-0030
   - ADR-0021
   - ADR-0019
-  not_proven: Only Wi-Fi microphone and Pi speaker exist. No Bluetooth audio path was built or tried on the Pi, which has BlueZ 5.82 but no bluealsa, PipeWire or PulseAudio; the availability probe (daemon binary or socket) was not run on a Pi, and nothing routes replies to the phone.
+  not_proven: The report was checked against the real Pi's headphone jack only; no Bluetooth speaker or headset, USB card or phone console has been connected to it yet.
+- id: REQ-VOICE-045
+  title: Replies play on a speaker that is really there
+  statement: The Pi shall play every reply on the best output connected at that moment (a Bluetooth speaker, then a USB sound card, then the headphone jack, or the phone when the driver chose the phone speaker and its console is connected) and shall replay the same utterance on the next output when one fails.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The output is chosen per utterance from aplay -l, bluealsa-cli list-pcms and bluetoothctl, in AUDIO_OUTPUT_ORDER (default bluetooth, usb, jack, hdmi); AUDIO_OUTPUT_DEVICE still wins
+  - A Bluetooth speaker plays in A2DP unless its own microphone is in use, then in its call profile
+  - When playback fails the device is excluded and the same synthesized audio plays on the next output, up to three tries
+  - With the phone speaker effective the Pi plays nothing and keeps the speaking events apart by the real duration of the speech
+  - With no output at all the utterance is logged as unspoken and the speaking events still end it
+  implemented_in:
+  - apps/rpi-backend/py-api/services/audio_route.py
+  - apps/rpi-backend/py-api/services/tts_service.py
+  - apps/rpi-backend/py-api/api/voice_relay.py
+  - infra/systemd/mia-api.service
+  decisions:
+  - ADR-0030
+  not_proven: Only the headphone jack exists on the car Pi today. Playback to a Bluetooth speaker through BlueALSA, the fall back when it walks out of range, a USB sound card and the phone speaker path have not been heard on the Pi; the bluealsa-cli PCM path format is taken from BlueALSA 4.3 and was not seen with a device connected.
+- id: REQ-VOICE-046
+  title: The microphone follows devices that come and go
+  statement: The Pi shall record from the local microphone the policy picks (a USB microphone, or a Bluetooth headset or speakerphone when the driver chose Bluetooth), switch when that choice changes, and keep publishing 30 ms frames without one.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - A Bluetooth microphone is opened only with mic_transport bluetooth; otherwise the phone is preferred and a USB microphone is the local fallback
+  - Without a device the loop publishes a frame every 30 ms (silence or the phone's) and asks again every 5 s
+  - A device that stops delivering for a second, ends or cannot be opened is closed and the loop falls back to silence without stopping
+  - While recording the choice is asked again every 5 s and a different answer switches devices
+  implemented_in:
+  - apps/rpi-backend/py-api/services/capture_supervisor.py
+  - apps/rpi-backend/py-api/services/audio_capture.py
+  - apps/rpi-backend/py-api/services/audio_route.py
+  decisions:
+  - ADR-0030
+  - ADR-0021
+  not_proven: No microphone is attached to the car Pi. Recording through arecord from a USB card or from a BlueALSA SCO PCM, the switch timing and speech recognition quality over a call profile have not been tried on the Pi.
+- id: REQ-VOICE-047
+  title: Bluetooth speakers and headsets are paired on request and kept connected
+  statement: The Pi shall pair, trust and connect the nearest speaker or headset in pairing mode when asked, never take a phone for a speaker, and keep reconnecting paired, trusted audio devices.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - BlueALSA runs with A2DP source and HFP and HSP audio gateway only, so the Pi is never a sink for a phone
+  - POST /audio/bluetooth/pair starts one background pairing and returns at once; the strongest unpaired device offering Audio Sink, Handsfree or Headset is paired with the Just Works agent, trusted and connected; an address is validated
+  - A device that offers only gateway or source roles is never paired as a speaker
+  - mia-bt-audio powers the adapter on and connects paired, trusted audio devices every 20 s, backing off a device that fails from 20 s doubling to 5 minutes
+  implemented_in:
+  - apps/rpi-backend/py-api/services/bt_audio.py
+  - apps/rpi-backend/py-api/api/routers/audio_settings.py
+  - infra/systemd/mia-bt-audio.service
+  - infra/deploy/rpi/bluealsa/10-mia.conf
+  - tools/scripts/deploy-mia-rpi.sh
+  decisions:
+  - ADR-0030
+  not_proven: BlueALSA was installed and its profiles checked on the car Pi (A2DP source, HFP-AG with mSBC, HSP-AG), and bluetoothctl output was read from a real scan, but no speaker or headset has been paired or reconnected yet.
+- id: REQ-VOICE-048
+  title: Voice commands for where MIA is heard
+  statement: The driver shall be able to ask which speaker and microphone are in use, pair a Bluetooth speaker, and switch between the phone and the car speaker or microphone by voice.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - '"which speaker", "pair speaker", "use the phone speaker", "use the car speaker", "use the Bluetooth microphone" and "use the phone microphone" reach their routes'
+  - Asking is a reading; pairing and switching are comfort actions that go through the cancel window
+  - The router sends the Pi's own API key, so its API calls are not refused when authentication is on
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  - apps/rpi-backend/py-api/services/voice_fsm/classes.py
+  decisions:
+  - ADR-0030
+  not_proven: The commands were matched in tests, not spoken in the car; English recognition only (#179).
 - id: REQ-VOICE-028
   title: Voice scenario harness
   statement: A scenario file shall describe a stimulus and the ordered events the voice pipeline must produce, and one runner shall check the same file against every layer that can run it.

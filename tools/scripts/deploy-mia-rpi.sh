@@ -123,6 +123,9 @@ sudo apt-get install -y -qq \
     python3-zmq python3-flatbuffers python3-yaml \
     espeak-ng alsa-utils libportaudio2 sox 2>&1 | tail -5
 
+echo "[remote] Installing Bluetooth audio (BlueALSA: A2DP speakers, HFP/HSP headset microphones; ADR-0030)..."
+sudo apt-get install -y -qq --no-install-recommends bluez bluez-tools bluez-alsa-utils libasound2-plugin-bluez 2>&1 | tail -2
+
 echo "[remote] Creating venv (--system-site-packages inherits arm64 pydantic)..."
 if [[ ! -x "$VENV/bin/python3" ]]; then
     sudo mkdir -p "$INSTALL_DIR" && sudo chown "$USER:$USER" "$INSTALL_DIR"
@@ -194,6 +197,12 @@ if [[ -f /etc/systemd/system/mia-citroen-bridge.service ]]; then
     fi
 fi
 
+# BlueALSA profiles for the car: speaker out, headset microphone in, never a sink for the phone (ADR-0030).
+if [[ -f "$INSTALL_DIR/infra/deploy/rpi/bluealsa/10-mia.conf" ]]; then
+    sudo install -d /etc/systemd/system/bluealsa.service.d
+    sudo cp "$INSTALL_DIR/infra/deploy/rpi/bluealsa/10-mia.conf" /etc/systemd/system/bluealsa.service.d/10-mia.conf
+fi
+
 echo "[remote] Reloading systemd..."
 sudo systemctl daemon-reload
 
@@ -228,6 +237,9 @@ if [[ "$MIA_ENABLE_POWER_MONITOR" == "1" ]]; then
 fi
 sudo systemctl enable mia-serial-bridge mia-obd-worker 2>/dev/null || true
 sudo systemctl enable mia-audio-capture mia-wake-word mia-stt mia-voice-router mia-tts 2>/dev/null || true
+sudo systemctl enable bluealsa mia-bt-audio 2>/dev/null || true
+sudo systemctl restart bluealsa 2>/dev/null || true
+sudo systemctl restart mia-bt-audio 2>/dev/null || true
 sudo systemctl restart zmq-broker && sleep 2
 sudo systemctl restart mia-api mia-gpio-worker
 sudo systemctl restart mia-serial-bridge 2>/dev/null || true

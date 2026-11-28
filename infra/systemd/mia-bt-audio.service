@@ -1,0 +1,20 @@
+[Unit]
+Description=MIA Bluetooth audio keeper (reconnects trusted speakers and headsets; ADR-0030)
+After=bluetooth.service bluealsa.service
+Wants=bluealsa.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/mia/apps/rpi-backend/py-api
+EnvironmentFile=-/etc/mia/environment
+ExecStart=/bin/bash -c 'exec "$${MIA_PYTHON:-/usr/local/bin/mia-python}" services/bt_audio.py watch'
+Restart=always
+RestartSec=10
+WatchdogSec=0
+StandardOutput=journal
+StandardError=journal
+Environment=PYTHONPATH=/opt/mia/apps/rpi-backend/py-api
+
+[Install]
+WantedBy=multi-user.target

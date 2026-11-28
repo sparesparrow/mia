@@ -473,3 +473,18 @@ requirements:
   decisions:
   - ADR-0028
   not_proven: The emulator, keys, host-key policy and UTF-8 reader are unit tested, and SshTerminalSession was run from a JVM against the prototype Pi (login, PTY size and resize, UTF-8, less on the alternate screen, exit status, a changed host key refused). The screen, the soft keyboard input, the Keystore-sealed terminal key and Add phone key have not been tried on a phone. No line reflow, wide characters take one cell, no mouse reporting.
+- id: REQ-AND-030
+  title: The phone speaks MIA's replies when it is the speaker
+  statement: When the driver chose the phone speaker, the app shall say every reply the Pi sends to the voice console, with warnings interrupting, while the Pi stays silent.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - A Spoken event with words is said through the phone's text-to-speech only while the stored reply output is phone_speaker
+  - A warning (priority above 0) interrupts what is playing; an event without words or of another kind says nothing
+  - The choice is read from GET /audio/settings when the voice screen opens and every 15 s while it is open
+  implemented_in:
+  - apps/android/app/src/main/java/cz/mia/app/core/audio/PhoneSpeaker.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/voice/console/VoiceConsoleClient.kt
+  - apps/android/app/src/main/java/cz/mia/app/features/voice/VoiceConsoleViewModel.kt
+  decisions:
+  - ADR-0030
+  not_proven: Compiled and unit tested in GitHub Actions only; this host has no Android SDK. It works only while the voice screen is open, because only then is the console connected; the hand-over delay when the screen closes (up to 5 s of silence) was not measured on a phone.

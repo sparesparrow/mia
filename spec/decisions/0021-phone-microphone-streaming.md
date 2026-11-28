@@ -1,6 +1,6 @@
 # 0021. The car's microphone is the phone's, streamed to the Pi
 
-- Status: Accepted
+- Status: Accepted; its Bluetooth audio gap and the phone speaker are superseded by ADR-0030
 - Date: 2026-10-31
 - Requirements: REQ-VOICE-027, REQ-AND-027, REQ-VOICE-030, REQ-AND-028
 

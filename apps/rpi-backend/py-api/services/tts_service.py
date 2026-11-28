@@ -14,7 +14,12 @@ Environment variables:
   PIPER_DATA_DIR      — directory for piper models (default: /opt/mia/data/piper)
   ZMQ_RESPONSE_PORT   — SUB port for response text (default: 5561)
   ZMQ_SPEAKING_PORT   — PUB port for "speaking started/finished" events (default: 5563)
-  AUDIO_OUTPUT_DEVICE — ALSA device for playback (default: auto)
+  AUDIO_OUTPUT_DEVICE — ALSA device for playback; when set it wins over the automatic choice
+  AUDIO_OUTPUT_ORDER  — the order the Pi's outputs are tried in (default: bluetooth,usb,jack,hdmi; ADR-0030)
+
+Where speech goes is decided per utterance by ``services.audio_route``: a connected Bluetooth speaker, else a USB
+sound card, else the headphone jack, or the phone when the driver chose the phone speaker and its voice console is
+connected. A device that fails is skipped and the same utterance plays on the next one.
 """
 
 import os
@@ -24,8 +29,8 @@ import time
 import signal
 import logging
 import subprocess
-import tempfile
-from datetime import datetime
+from dataclasses import dataclass
+from typing import Optional, Tuple
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,7 +44,7 @@ PIPER_VOICES_SPEC = os.environ.get("PIPER_VOICES", f"en={PIPER_MODEL},cs=cs_CZ-j
 PIPER_DATA_DIR = os.environ.get("PIPER_DATA_DIR", "/opt/mia/data/piper")
 ZMQ_RESPONSE_PORT = int(os.environ.get("ZMQ_RESPONSE_PORT", "5561"))
 ZMQ_SPEAKING_PORT = int(os.environ.get("ZMQ_SPEAKING_PORT", "5563"))
-AUDIO_OUTPUT = os.environ.get("AUDIO_OUTPUT_DEVICE", "")
+PIPER_RATE = 22050
 
 # ── Dependencies ──────────────────────────────────────────────────────────
 try:
@@ -51,6 +56,14 @@ try:
     from services.voice_fsm.events import FINISHED, STARTED, encode_speaking
 except ImportError:  # run without the services package on the path: no events, speech still works
     STARTED, FINISHED, encode_speaking = "started", "finished", None
+
+try:
+    from services.audio_route import AudioRouter
+except ImportError:  # pragma: no cover - same package as this file
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from services.audio_route import AudioRouter
+
+ROUTER = AudioRouter()
 
 # Check for piper-tts binary
 PIPER_BIN = None
@@ -108,83 +121,136 @@ def choose_voice(message: dict, voices: dict = None, default_model: str = None):
     return language, model, scale
 
 
-def speak_with_piper(text: str, model: str = None, length_scale: float = 1.0) -> bool:
-    """Synthesize and play speech using piper-tts."""
+@dataclass
+class Audio:
+    """Synthesized speech: raw S16_LE mono at ``rate`` Hz, or a WAV file when ``rate`` is None (espeak)."""
+
+    data: bytes
+    rate: Optional[int] = None
+
+    @property
+    def seconds(self) -> float:
+        if self.rate:
+            return len(self.data) / (2 * self.rate)
+        # A WAV from espeak: 22050 Hz mono 16-bit after a 44-byte header.
+        return max(0, len(self.data) - 44) / (2 * 22050)
+
+
+def synthesize_with_piper(text: str, model: str = None, length_scale: float = 1.0) -> Optional[Audio]:
+    """Speech from piper as raw PCM, or None when the model is missing or piper fails."""
     model = model or PIPER_MODEL
     model_path = os.path.join(PIPER_DATA_DIR, f"{model}.onnx")
-
     if not os.path.exists(model_path):
         logger.warning(f"Piper model not found at {model_path}")
-        return False
-
+        return None
     try:
-        # piper outputs WAV to stdout, pipe to aplay
-        aplay_cmd = ["aplay", "-q"]
-        if AUDIO_OUTPUT:
-            aplay_cmd.extend(["-D", AUDIO_OUTPUT])
-
-        piper_proc = subprocess.Popen(
+        done = subprocess.run(
             [PIPER_BIN, "--model", model_path, "--length_scale", str(length_scale), "--output-raw"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            input=text.encode("utf-8"),
+            capture_output=True,
+            timeout=60,
         )
-        aplay_proc = subprocess.Popen(
-            aplay_cmd + ["-r", "22050", "-f", "S16_LE", "-t", "raw", "-c", "1"],
-            stdin=piper_proc.stdout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        piper_proc.stdin.write(text.encode('utf-8'))
-        piper_proc.stdin.close()
-        piper_proc.stdout.close()
-        aplay_proc.wait(timeout=30)
-        piper_proc.wait(timeout=5)
-        return True
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         logger.error(f"Piper TTS error: {e}")
-        return False
+        return None
+    if done.returncode != 0 or not done.stdout:
+        logger.error(f"Piper TTS failed (exit {done.returncode})")
+        return None
+    return Audio(done.stdout, PIPER_RATE)
 
 
-def speak_with_espeak(text: str, language: str = "en", length_scale: float = 1.0) -> bool:
-    """Fallback TTS using espeak/espeak-ng."""
+def synthesize_with_espeak(text: str, language: str = "en", length_scale: float = 1.0) -> Optional[Audio]:
+    """Fallback speech from espeak/espeak-ng as a WAV, or None."""
     try:
         speed = str(int(160 / length_scale))
-        cmd = [ESPEAK_BIN, "-v", language, "-s", speed, "--stdout", text]
-        espeak_proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        done = subprocess.run(
+            [ESPEAK_BIN, "-v", language, "-s", speed, "--stdout", text], capture_output=True, timeout=30
         )
-        aplay_cmd = ["aplay", "-q"]
-        if AUDIO_OUTPUT:
-            aplay_cmd.extend(["-D", AUDIO_OUTPUT])
-        aplay_proc = subprocess.Popen(
-            aplay_cmd,
-            stdin=espeak_proc.stdout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        espeak_proc.stdout.close()
-        aplay_proc.wait(timeout=30)
-        espeak_proc.wait(timeout=5)
-        return True
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         logger.error(f"eSpeak TTS error: {e}")
-        return False
+        return None
+    if done.returncode != 0 or not done.stdout:
+        return None
+    return Audio(done.stdout, None)
 
 
-def speak(text: str, message: dict = None) -> bool:
-    """Speak text using the best available TTS engine, in the message's language and speed."""
+def synthesize(text: str, message: dict = None) -> Optional[Audio]:
+    """The best available speech for ``text`` in the message's language and speed."""
     language, model, length_scale = choose_voice(message or {})
     if PIPER_BIN:
-        if speak_with_piper(text, model, length_scale):
-            return True
+        audio = synthesize_with_piper(text, model, length_scale)
+        if audio is not None:
+            return audio
         logger.warning("Piper failed, falling back to espeak")
-
     if ESPEAK_BIN:
-        return speak_with_espeak(text, language, length_scale)
-
+        return synthesize_with_espeak(text, language, length_scale)
     logger.warning(f"No TTS engine available — would say: '{text}'")
-    return False
+    return None
+
+
+def play_command(audio: Audio, alsa: Optional[str]) -> list:
+    cmd = ["aplay", "-q"]
+    if alsa:
+        cmd += ["-D", alsa]
+    if audio.rate:
+        cmd += ["-r", str(audio.rate), "-f", "S16_LE", "-t", "raw", "-c", "1"]
+    return cmd
+
+
+def play(audio: Audio, alsa: Optional[str]) -> bool:
+    """Play ``audio`` on the ALSA device ``alsa``; False when aplay cannot open it or fails midway."""
+    try:
+        done = subprocess.run(
+            play_command(audio, alsa),
+            input=audio.data,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=audio.seconds + 15,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.error(f"Playback on {alsa or 'default'} failed: {e}")
+        return False
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] if done.stderr else []
+        logger.warning(f"Playback on {alsa or 'default'} failed (exit {done.returncode}) {' '.join(detail)}")
+        return False
+    return True
+
+
+def deliver(audio: Audio, router, player=None, wait=time.sleep, attempts: int = 3) -> Tuple[bool, Optional[str]]:
+    """Play ``audio`` where the router says, falling down the order when a device fails (ADR-0030).
+
+    A Bluetooth speaker that just went out of range fails to open; the next device (USB, the jack) gets the same
+    utterance at once instead of the driver hearing nothing. When the phone speaks the replies, the Pi stays silent
+    for as long as the speech lasts, so the microphone gate and the voice machine see the real duration.
+    Returns (spoken, route kind).
+    """
+    player = player or play
+    failed = []
+    for _ in range(attempts):
+        route = router.output(exclude=failed)
+        if route.kind == "phone":
+            wait(audio.seconds)
+            return True, route.kind
+        if route.kind == "none":
+            logger.warning(f"No speaker to play on ({route.reason})")
+            return False, route.kind
+        if player(audio, route.alsa):
+            if failed:
+                logger.info(f"Spoke on {route.spoken} after {', '.join(failed)} failed")
+            return True, route.kind
+        failed.append(route.alsa)
+        router.probe.invalidate()
+    return False, None
+
+
+def speak(text: str, message: dict = None, router=None) -> bool:
+    """Speak text using the best available TTS engine, in the message's language and speed."""
+    audio = synthesize(text, message)
+    if audio is None:
+        return False
+    ok, _ = deliver(audio, router or ROUTER)
+    return ok
 
 
 def main():
