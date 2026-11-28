@@ -1278,8 +1278,10 @@ body.madness-loading { cursor: auto; }
 }
 
 /* From 1140px the grid always has exactly four columns (the container is at most 1140px of content,
-   and five 250px columns don't fit). There the four longest quotes take two columns, so the rows
-   tile 4 + 4 + 4 + 4 instead of one long quote stretching a whole row of short ones. Below that
+   and five 250px columns don't fit). There four cards take two columns, so the rows tile
+   4 + 4 + 4 + 4 instead of one long quote stretching a whole row of short ones. Which cards are wide
+   and how they are ordered in the HTML was picked by measuring each card's natural height, so cards
+   that share a row have similar heights and none is left with a large empty gap. Below that
    every card is one column; a span here would add an implicit column and overflow on phones. */
 @media (min-width: 1140px) {
     .quote-card--wide {
