@@ -11,6 +11,14 @@
     --text-whisper: #cccccc;
     --text-blood: #ff4444;
     --border-paranoia: #333;
+    --primary-madness-2: #ff6666;
+    --secondary-chaos-2: #00cccc;
+    --accent-hell-2: #ffff66;
+    --on-primary: #ffffff;
+    --on-secondary: #ffffff;
+    --madness-rgb: 255, 0, 64;
+    --chaos-rgb: 0, 255, 255;
+    --hell-rgb: 255, 255, 0;
     --glow-paranoia: 0 0 20px var(--primary-madness);
     --glow-chaos: 0 0 15px var(--secondary-chaos);
     --glow-hell: 0 0 25px var(--accent-hell);
@@ -101,8 +109,8 @@ body.madness-loading {
             90deg,
             transparent,
             transparent 2px,
-            rgba(255, 0, 64, 0.03) 2px,
-            rgba(255, 0, 64, 0.03) 4px
+            rgba(var(--madness-rgb), 0.03) 2px,
+            rgba(var(--madness-rgb), 0.03) 4px
         );
     animation: glitch-lines 0.1s infinite linear;
 }
@@ -140,15 +148,31 @@ body.madness-loading {
     padding: 2px 10px 4px 0;
 }
 
-.suzmatra-logo {
+.mia-logo {
     display: block;
+    height: 64px;
     width: auto;
-    max-width: 100%;
-    height: 88px;
-    object-fit: contain;
-    object-position: left center;
-    filter: drop-shadow(0 0 5px rgba(255, 0, 64, 0.22));
+    overflow: visible;
+    color: var(--text-scream);
+    filter: drop-shadow(0 0 5px rgba(var(--madness-rgb), 0.22));
 }
+
+.mia-logo polyline, .mia-logo line { fill: none; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
+.mia-logo polyline { stroke: currentColor; }
+.mia-logo line { stroke: var(--primary-madness); }
+.mia-logo circle { fill: var(--primary-madness); }
+.footer-brand .mia-logo { height: 40px; filter: none; margin-bottom: 8px; }
+
+.brand-maker {
+    display: block;
+    margin-top: 6px;
+    font-family: var(--font-terminal);
+    font-size: 0.72rem;
+    letter-spacing: 0.18em;
+    color: var(--text-whisper);
+}
+
+.footer-bottom .maker-mark { display: block; height: 56px; width: auto; margin: 0 auto 12px; }
 
 .subtitle-hell {
     font-family: var(--font-terminal);
@@ -202,12 +226,12 @@ body.madness-loading {
 }
 
 .panic-button {
-    background: linear-gradient(45deg, var(--primary-madness), #ff6666);
+    background: linear-gradient(45deg, var(--primary-madness), var(--primary-madness-2));
     border: none;
     padding: 12px 20px;
     font-family: var(--font-chaos);
     font-weight: bold;
-    color: white;
+    color: var(--on-primary);
     border-radius: 5px;
     cursor: pointer;
     transition: all 0.3s ease;
@@ -221,12 +245,12 @@ body.madness-loading {
 }
 
 .audio-toggle-btn {
-    background: linear-gradient(45deg, var(--secondary-chaos), #00cccc);
+    background: linear-gradient(45deg, var(--secondary-chaos), var(--secondary-chaos-2));
     border: none;
     padding: 12px 16px;
     font-family: var(--font-chaos);
     font-weight: bold;
-    color: white;
+    color: var(--on-secondary);
     border-radius: 5px;
     cursor: pointer;
     transition: all 0.3s ease;
@@ -241,7 +265,7 @@ body.madness-loading {
 }
 
 .audio-toggle-btn.playing {
-    background: linear-gradient(45deg, var(--accent-hell), #ffff66);
+    background: linear-gradient(45deg, var(--accent-hell), var(--accent-hell-2));
     box-shadow: var(--glow-hell);
     animation: audio-pulse 2s infinite;
 }
@@ -252,7 +276,7 @@ body.madness-loading {
         transform: scale(1);
     }
     50% { 
-        box-shadow: 0 0 25px var(--accent-hell), 0 0 40px rgba(255, 255, 0, 0.5);
+        box-shadow: 0 0 25px var(--accent-hell), 0 0 40px rgba(var(--hell-rgb), 0.5);
         transform: scale(1.05);
     }
 }
@@ -263,7 +287,7 @@ html { scroll-padding-top: 150px; }
 @media (max-width: 900px) {
     .nav-chaos { flex-wrap: wrap; gap: 12px; padding: 10px 16px; }
     .logo-madness { flex-basis: 190px; }
-    .suzmatra-logo { height: 72px; }
+    .mia-logo { height: 52px; }
     .nav-links-chaos { gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
 }
 
@@ -274,7 +298,8 @@ html { scroll-padding-top: 150px; }
     html { scroll-padding-top: 0; }
     .nav-chaos { justify-content: center; }
     .logo-madness { flex-basis: 100%; align-items: center; }
-    .suzmatra-logo { object-position: center; height: 64px; }
+    .mia-logo { height: 48px; }
+    .brand-maker { text-align: center; }
     .nav-links-chaos { justify-content: center; gap: 12px; }
     .subtitle-hell { text-align: center; letter-spacing: 1.4px; }
 }
@@ -314,9 +339,9 @@ html { scroll-padding-top: 150px; }
     width: 100%;
     height: 100%;
     background: linear-gradient(135deg,
-        rgba(255, 0, 64, 0.2) 0%,
-        rgba(0, 255, 255, 0.1) 50%,
-        rgba(255, 255, 0, 0.2) 100%);
+        rgba(var(--madness-rgb), 0.2) 0%,
+        rgba(var(--chaos-rgb), 0.1) 50%,
+        rgba(var(--hell-rgb), 0.2) 100%);
 }
 
 .hero-content-chaos {
@@ -402,8 +427,8 @@ html { scroll-padding-top: 150px; }
 }
 
 .btn-madness.primary {
-    background: linear-gradient(45deg, var(--primary-madness), #ff6666);
-    color: white;
+    background: linear-gradient(45deg, var(--primary-madness), var(--primary-madness-2));
+    color: var(--on-primary);
     box-shadow: var(--glow-paranoia);
 }
 
@@ -606,8 +631,8 @@ html { scroll-padding-top: 150px; }
 }
 
 .feature-tag {
-    background: linear-gradient(45deg, var(--primary-madness), #ff6666);
-    color: white;
+    background: linear-gradient(45deg, var(--primary-madness), var(--primary-madness-2));
+    color: var(--on-primary);
     padding: 5px 12px;
     border-radius: 15px;
     font-size: 0.8rem;
@@ -632,8 +657,8 @@ html { scroll-padding-top: 150px; }
     width: 100%;
     height: 100%;
     background:
-        radial-gradient(circle at 20% 50%, rgba(255, 0, 64, 0.1) 0%, transparent 50%),
-        radial-gradient(circle at 80% 50%, rgba(0, 255, 255, 0.1) 0%, transparent 50%);
+        radial-gradient(circle at 20% 50%, rgba(var(--madness-rgb), 0.1) 0%, transparent 50%),
+        radial-gradient(circle at 80% 50%, rgba(var(--chaos-rgb), 0.1) 0%, transparent 50%);
 }
 
 .pricing-desc-hell {
@@ -681,8 +706,8 @@ html { scroll-padding-top: 150px; }
     top: -15px;
     left: 50%;
     transform: translateX(-50%);
-    background: linear-gradient(45deg, var(--primary-madness), #ff6666);
-    color: white;
+    background: linear-gradient(45deg, var(--primary-madness), var(--primary-madness-2));
+    color: var(--on-primary);
     padding: 8px 20px;
     border-radius: 20px;
     font-family: var(--font-chaos);
@@ -738,8 +763,8 @@ html { scroll-padding-top: 150px; }
 }
 
 .btn-join-resistance {
-    background: linear-gradient(45deg, var(--primary-madness), #ff6666);
-    color: white;
+    background: linear-gradient(45deg, var(--primary-madness), var(--primary-madness-2));
+    color: var(--on-primary);
     border: none;
     padding: 15px 30px;
     border-radius: 10px;
@@ -871,7 +896,7 @@ html { scroll-padding-top: 150px; }
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(255, 0, 64, 0.95);
+    background: rgba(var(--madness-rgb), 0.95);
     z-index: 10000;
     display: flex;
     align-items: center;
@@ -930,7 +955,7 @@ html { scroll-padding-top: 150px; }
 
 @keyframes panic-pulse {
     0%, 100% { box-shadow: 0 0 10px var(--primary-madness); }
-    50% { box-shadow: 0 0 25px var(--primary-madness), 0 0 40px rgba(255, 0, 64, 0.5); }
+    50% { box-shadow: 0 0 25px var(--primary-madness), 0 0 40px rgba(var(--madness-rgb), 0.5); }
 }
 
 @keyframes bg-glitch {
@@ -980,7 +1005,7 @@ html { scroll-padding-top: 150px; }
     }
     50% {
         transform: scale(1.1);
-        text-shadow: 0 0 25px var(--secondary-chaos), 0 0 40px rgba(0, 255, 255, 0.5);
+        text-shadow: 0 0 25px var(--secondary-chaos), 0 0 40px rgba(var(--chaos-rgb), 0.5);
     }
 }
 
@@ -1005,8 +1030,8 @@ html { scroll-padding-top: 150px; }
 }
 
 @keyframes tag-glow {
-    0%, 100% { box-shadow: 0 0 5px rgba(255, 0, 64, 0.5); }
-    50% { box-shadow: 0 0 15px rgba(255, 0, 64, 0.8), 0 0 25px rgba(255, 0, 64, 0.3); }
+    0%, 100% { box-shadow: 0 0 5px rgba(var(--madness-rgb), 0.5); }
+    50% { box-shadow: 0 0 15px rgba(var(--madness-rgb), 0.8), 0 0 25px rgba(var(--madness-rgb), 0.3); }
 }
 
 @keyframes badge-pulse {
@@ -1017,17 +1042,17 @@ html { scroll-padding-top: 150px; }
 @keyframes featured-pulse {
     0%, 100% {
         background: linear-gradient(45deg, var(--accent-hell), var(--primary-madness));
-        box-shadow: 0 0 15px rgba(255, 255, 0, 0.5);
+        box-shadow: 0 0 15px rgba(var(--hell-rgb), 0.5);
     }
     50% {
         background: linear-gradient(45deg, var(--primary-madness), var(--accent-hell));
-        box-shadow: 0 0 30px rgba(255, 255, 0, 0.8);
+        box-shadow: 0 0 30px rgba(var(--hell-rgb), 0.8);
     }
 }
 
 @keyframes panic-flash {
-    0%, 100% { background: rgba(255, 0, 64, 0.95); }
-    50% { background: rgba(255, 255, 0, 0.95); }
+    0%, 100% { background: rgba(var(--madness-rgb), 0.95); }
+    50% { background: rgba(var(--hell-rgb), 0.95); }
 }
 
 @keyframes countdown-pulse {
@@ -1037,7 +1062,7 @@ html { scroll-padding-top: 150px; }
     }
     50% {
         transform: scale(1.1);
-        text-shadow: 0 0 40px var(--accent-hell), 0 0 60px rgba(255, 255, 0, 0.5);
+        text-shadow: 0 0 40px var(--accent-hell), 0 0 60px rgba(var(--hell-rgb), 0.5);
     }
 }
 
@@ -1330,4 +1355,27 @@ body.madness-loading { cursor: auto; }
 
 .quote-note {
     margin-top: 40px;
+}
+
+/* BLACK AND GOLD: the homepage speaks to the anarchist / ancap audience (REQ-WEB-009, ADR-0030).
+   Custom properties built from others are redefined here, because :root resolved them in red. */
+body.theme-ancap {
+    --primary-madness: #F2B705;
+    --primary-madness-2: #FFD45C;
+    --secondary-chaos: #E8E2D0;
+    --secondary-chaos-2: #BFB8A6;
+    --accent-hell: #FFE08A;
+    --accent-hell-2: #FFF0C2;
+    --bg-darkness: #0A0907;
+    --bg-surface: #16130B;
+    --text-blood: #F2B705;
+    --border-paranoia: #3A3220;
+    --on-primary: #0A0907;
+    --on-secondary: #0A0907;
+    --madness-rgb: 242, 183, 5;
+    --chaos-rgb: 232, 226, 208;
+    --hell-rgb: 255, 224, 138;
+    --glow-paranoia: 0 0 20px rgba(242, 183, 5, 0.55);
+    --glow-chaos: 0 0 15px rgba(232, 226, 208, 0.45);
+    --glow-hell: 0 0 25px rgba(255, 224, 138, 0.55);
 }

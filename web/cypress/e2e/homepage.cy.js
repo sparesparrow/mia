@@ -29,7 +29,7 @@ describe('Homepage voice guides', () => {
 
     it('lazy-loads every image below the hero', () => {
         cy.visit('/');
-        cy.get('img').not('.suzmatra-logo, .hero-bg-img').each(($img) => {
+        cy.get('img').not('.hero-bg-img').each(($img) => {
             expect($img.attr('loading'), $img.attr('src')).to.eq('lazy');
         });
     });

@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Creepster&family=JetBrains+Mono:wght@400;700&family=Bebas+Neue&display=swap" rel="stylesheet">
 </head>
-<body id="top">
+<body id="top" class="theme-ancap">
     <a class="skip-link" href="#main">Přeskočit na obsah</a>
 
     <!-- BACKGROUND MUSIC -->
@@ -34,7 +34,8 @@
     <nav class="gonzo-nav">
         <div class="nav-chaos">
             <a class="logo-madness" href="#top" aria-label="MIA by SUZMATRA — domů">
-                <img class="suzmatra-logo" src="assets/site/suzmatra-brand.svg" alt="SUZMATRA" width="175" height="100">
+                <svg class="mia-logo" viewBox="0 0 214 130" role="img" aria-label="MIA"><polyline points="12,112 12,22 47,77 82,22 82,112"/><line x1="112" y1="56" x2="112" y2="112"/><circle cx="112" cy="22" r="10"/><polyline points="142,112 172,22 202,112"/></svg>
+                <span class="brand-maker">by SUZMATRA</span>
                 <span class="subtitle-hell" lang="en">Your ride. Your rules.</span>
             </a>
             <div class="nav-links-chaos">
@@ -63,11 +64,11 @@
         <div class="hero-content-chaos">
             <h1 class="hero-title-hell">
                 NEŽÁDEJ O SVOLENÍ.<br>
-                <span class="highlight-madness">UŽÍVEJ SVOBODU.</span>
+                <span class="highlight-madness">PALUBNÍ POČÍTAČ, KTERÝ NEDONÁŠÍ.</span>
             </h1>
             <p class="hero-text-insane">
                 <strong>Nemusíš hackovat systém. Stačí přestat být jeho zákazníkem.</strong><br>
-                MIA je parťák do auta: vidí, kdo jede za tebou, čte, co se děje pod kapotou, a dělá za tebe všechno, kvůli čemu bys jinak pustil volant. Běží na Raspberry Pi pod sedačkou, ne v cizím cloudu, a data z auta neprodává nikomu.
+                MIA čte z auta otáčky, teploty a diagnostiku Audi, rozpozná SPZ a poslechne hlasový povel, takže ruce zůstanou na volantu. Běží na Raspberry Pi pod tvou sedačkou, ne v cizím cloudu. Na sběrnici auta nic nezapisuje a data neposílá výrobci ani pojišťovně.
             </p>
             <div class="hero-stats-hell">
                 <div class="stat-chaos">
@@ -433,7 +434,7 @@
         <div class="container-chaos">
             <div class="footer-chaos">
                 <div class="footer-brand">
-                    <h3>MIA</h3>
+                    <h3><svg class="mia-logo" viewBox="0 0 214 130" role="img" aria-label="MIA"><polyline points="12,112 12,22 47,77 82,22 82,112"/><line x1="112" y1="56" x2="112" y2="112"/><circle cx="112" cy="22" r="10"/><polyline points="142,112 172,22 202,112"/></svg></h3>
                     <p>ŽÁDNÝ ÚŘAD. ŽÁDNÝ CLOUD. EST. 2025</p>
                     <p class="footer-motto">"KDYŽ TĚ SLEDUJOU, SLEDUJ JE ZPĚT"</p>
                 </div>
@@ -456,6 +457,7 @@
                 </div>
             </div>
             <div class="footer-bottom">
+                <img class="maker-mark" src="assets/site/suzmatra-gold.svg" alt="SUZMATRA" width="140" height="80" loading="lazy">
                 <p>© 2026 SUZMATRA – MIA GONZO EDITION. MIT LICENCE, FREEDOM FIGHTERS.</p>
                 <p class="hunter-quote">"In a world of thieves, the only final sin is stupidity." - H.S.T.</p>
             </div>

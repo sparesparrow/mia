@@ -1,5 +1,5 @@
 // Smoke test for the MIA web page generator.
-// @req REQ-WEB-001 REQ-WEB-002 REQ-WEB-003 REQ-WEB-004 REQ-WEB-005
+// @req REQ-WEB-001 REQ-WEB-002 REQ-WEB-003 REQ-WEB-004 REQ-WEB-005 REQ-WEB-009
 //
 // Run via `npm test` (which calls `npm run build` first via the `pretest`
 // hook). CI runs it in .github/workflows/publish-pages.yml. Exit code 0 means
@@ -34,6 +34,9 @@
 //  11. The hand-written pages (web/index.html, web/404.html) pass check 3 too; the homepage links
 //      to every audience and the documentation, and the 404 page links to the homepage and every
 //      audience page with /mia/ paths plus the data-path its script rewrites them from (REQ-WEB-002).
+//  13. Brand: every published page shows the MIA mark in its header and footer, names SUZMATRA in the header
+//      only as "by SUZMATRA", and shows the SUZMATRA emblem once, beside the copyright; the homepages use the
+//      black-and-gold theme and the gold emblem (REQ-WEB-009).
 
 'use strict';
 
@@ -230,7 +233,7 @@ for (const [file, home] of HOMEPAGES) {
         checkStructure(file, home);
         // The logo and the hero image are above the fold; every other image waits until it is needed.
         const eager = (home.match(/<img\b[^>]*>/g) || [])
-            .filter((img) => !/suzmatra-brand\.svg|hero-dashboard\.jpg/.test(img) && !img.includes('loading="lazy"'));
+            .filter((img) => !/hero-dashboard\.jpg/.test(img) && !img.includes('loading="lazy"'));
         check(eager.length === 0, `${file} lazy-loads every image below the hero` +
             (eager.length ? ` (eager: ${eager.length})` : ''));
     }
@@ -350,6 +353,34 @@ for (const page of PAGES) {
             check(icons.size > 1, `${rel} gives its scenario cards their own icons`);
         }
     }
+}
+
+// 13. MIA is the product mark, SUZMATRA the maker (REQ-WEB-009).
+{
+    const brandPages = [
+        ...PAGES.flatMap((page) => [`${page}/index.html`, `${page}/en/index.html`].map((rel) => [rel, read(rel)])),
+        ...HOMEPAGES
+    ];
+    for (const [rel, html] of brandPages) {
+        const footerAt = html.search(/<footer\b/);
+        const header = html.slice(0, html.indexOf('<main'));
+        const footer = html.slice(footerAt);
+        check(/<svg class="mia-logo"[^>]*aria-label="MIA"/.test(header) && footer.includes('class="mia-logo"'),
+            `${rel} shows the MIA mark in its header and footer`);
+        check(!/<img[^>]*suzmatra/i.test(header) && header.includes('class="brand-maker">by SUZMATRA<'),
+            `${rel} names SUZMATRA in the header only as "by SUZMATRA"`);
+        const emblems = html.match(/<img[^>]*suzmatra-(?:brand|gold)\.svg[^>]*>/g) || [];
+        check(emblems.length === 1 && footerAt >= 0 && html.indexOf(emblems[0]) > footerAt
+            && /class="maker-mark"/.test(emblems[0]) && /alt="SUZMATRA"/.test(emblems[0]),
+            `${rel} shows the SUZMATRA emblem once, as the maker's mark in the footer`);
+    }
+    for (const [rel, html] of HOMEPAGES) {
+        check(html.includes('<body id="top" class="theme-ancap">') && html.includes('suzmatra-gold.svg'),
+            `${rel} uses the black-and-gold theme and the gold SUZMATRA emblem`);
+    }
+    const gonzoCss = readWebFile('customers/journalists/gonzo-styles.css');
+    check(/body\.theme-ancap\s*\{[^}]*--primary-madness:\s*#F2B705/i.test(gonzoCss),
+        'gonzo-styles.css defines the black-and-gold theme');
 }
 
 if (failures > 0) {

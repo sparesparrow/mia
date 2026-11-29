@@ -243,3 +243,33 @@ requirements:
   not_proven: On the Pi the registry /var/lib/mia-enroll/phones.json is mode 600, so the phone step is expected to show
     null for the mia user; not checked on the real Pi.
   safety: Read-only. It reads environment variables and whether files exist, and writes nothing.
+- id: REQ-WEB-009
+  title: MIA is the product mark, SUZMATRA the maker
+  statement: Every published page shall show the MIA mark as its brand in the header and the footer and show the
+    SUZMATRA company emblem only once, as the maker's mark beside the copyright; the homepage, written for the
+    anarchist and ancap audience, shall use a black-and-gold theme.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - Every generated audience page, the press kit and both homepages show the MIA mark (an inline SVG labelled MIA)
+    in the header and in the footer
+  - The header names SUZMATRA only in the "by SUZMATRA" line, never with the emblem
+  - The SUZMATRA emblem appears exactly once per page, in the footer, with alt text SUZMATRA and lazy loading
+  - Both homepages use the theme-ancap body class and the gold emblem; the gonzo stylesheet defines that theme
+  implemented_in:
+  - web/template.html
+  - web/press-template.html
+  - web/index.html
+  - web/en/index.html
+  - web/site.css
+  - web/customers/journalists/gonzo-styles.css
+  - web/assets/site/suzmatra-gold.svg
+  decisions:
+  - ADR-0030
+  notes: web/scripts/build-smoke.js check 13 covers it in CI. The MIA mark is direction C (monogram) from the logo
+    brainstorm; its I and dot take each page's accent colour (--brand-accent on generated pages, the theme's primary
+    colour on the homepage). The gonzo stylesheet's colours are custom properties, so the red theme stays the
+    default for customers/journalists/index-gonzo.html.
+  not_proven: Contrast of the dark text on the gold gradient buttons is checked by hand, as for the other gradient
+    buttons (REQ-WEB-004). The final logo direction is not chosen yet; the monogram can be replaced in the three
+    templates and the two homepages.
+  safety: n/a. Static pages only; nothing touches a vehicle or hardware.
