@@ -16,6 +16,48 @@ internal tools are maintained by hand.
 
 ## Site map
 
+Every page below also exists in English under `<page>/en/`. Arrows are links from
+the homepage; the table after the diagram gives each page's source.
+
+```mermaid
+flowchart TD
+  home["<b>/</b> homepage, hand-written gonzo manifest<br/>Manifest · Neposlušnost · Arzenál · Příběhy ·<br/>Pro koho · Posádka (voice guides) · Odboj"]
+
+  subgraph customers["For customers (template.html + i18n)"]
+    business["/business/<br/>businesses and fleets"]
+    family["/family/<br/>families"]
+    musicians["/musicians/<br/>musicians"]
+    journalists["/journalists/<br/>journalists"]
+  end
+
+  subgraph media["For media (press-template.html)"]
+    press["/press/<br/>facts, project status,<br/>images, DPIA template"]
+  end
+
+  subgraph docs["Documentation (MkDocs)"]
+    docsHome["/docs/"]
+    roles["/docs/for/&lt;role&gt;/<br/>developers · mechanics · testers"]
+  end
+
+  subgraph around["Around the pages"]
+    aliases["/developers/ /mechanics/ /testers/<br/>redirect to /docs/for/&lt;role&gt;/"]
+    old["/customers/&lt;segment&gt;.html<br/>redirect to /&lt;segment&gt;/"]
+    files["404.html · robots.txt · sitemap.xml"]
+  end
+
+  subgraph external["Outside the site, linked from the homepage"]
+    github["GitHub: code, issues, pilot"]
+    eleven["ElevenLabs: voice guides"]
+  end
+
+  home --> business & family & musicians & journalists
+  home --> press
+  home --> docsHome
+  docsHome --> roles
+  customers ~~~ around
+  roles ~~~ external
+```
+
 | Path | Audience | Source |
 |---|---|---|
 | `/` | general public, journalists (Czech "gonzo" manifesto), with the voice guides | `index.html`, hand-written |
