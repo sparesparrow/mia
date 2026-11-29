@@ -35,8 +35,8 @@ import kotlinx.coroutines.runInterruptible
  * [CHECK_INTERVAL_MS]; while the Pi cannot be found (a parked car with the Pi off) the wait doubles up to
  * [MAX_INTERVAL_MS], so the sweep does not run the battery down. Nothing happens while Settings holds no address.
  *
- * Candidates are the Pi's mDNS announcement and the hosts with the API port open on the phone's USB tether, hotspot and
- * Wi-Fi subnets. [PiAddressFollower] decides, by the pinned host key, which of them is the Pi.
+ * Candidates are the hosts the Pi was seen at before, its mDNS announcement and the hosts with the API port open on the
+ * phone's USB tether, hotspot and Wi-Fi subnets. [PiAddressFollower] decides, by the pinned host key, which of them is the Pi.
  */
 @Singleton
 class PiAddressWatcher @Inject constructor(
@@ -99,14 +99,21 @@ class PiAddressWatcher @Inject constructor(
 	 */
 	private suspend fun pinFor(host: String): String? {
 		prefs.piHostFingerprint()?.let { return it }
-		val earlier = TerminalHostKeys(File(File(context.noBackupFilesDir, "terminal"), "known_hosts")) {
-			KnownPiStore(PrefsKnownPiStorage(context)).known()
-		}.pinFor(host, 22) ?: return null
+		val earlier = trustedHostKeys().pinFor(host, 22) ?: return null
 		prefs.setPiHostFingerprint(earlier)
 		return earlier
 	}
 
+	private fun trustedHostKeys() = TerminalHostKeys(File(File(context.noBackupFilesDir, "terminal"), "known_hosts")) {
+		KnownPiStore(PrefsKnownPiStorage(context)).known()
+	}
+
+	/**
+	 * Where to look: the hosts this Pi was seen at before (the Terminal's pins and the wizard's vouched hosts, which can
+	 * include a Tailscale name or address that works on any network), its mDNS announcement, then the local subnets.
+	 */
 	private suspend fun candidates(port: Int): List<String> {
+		val seenBefore = prefs.piHostFingerprint()?.let { trustedHostKeys().hostsFor(it) }.orEmpty()
 		val announced = try {
 			mdns.discoverApi(MDNS_TIMEOUT_MS).map { it.substringBeforeLast(':') }
 		} catch (e: CancellationException) {
@@ -114,7 +121,7 @@ class PiAddressWatcher @Inject constructor(
 		} catch (e: Exception) {
 			emptyList()
 		}
-		return announced + sweep(port)
+		return seenBefore + announced + sweep(port)
 	}
 
 	/** Hosts on the local subnets with [port] open, probed [SWEEP_PARALLELISM] at a time. */

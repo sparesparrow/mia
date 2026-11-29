@@ -67,6 +67,15 @@ class TerminalHostKeys(
 	fun pinFor(hostname: String, port: Int): String? =
 		pins()["$hostname:$port"] ?: if (port == 22) vouched().firstOrNull { it.host == hostname }?.fp else null
 
+	/**
+	 * The hosts where the Pi with [fingerprint] was seen before: those pinned to it on port 22, then those the onboarding
+	 * wizard vouched for, in that order and without repeats (REQ-AND-030).
+	 */
+	@Synchronized
+	fun hostsFor(fingerprint: String): List<String> =
+		(pins().filter { (id, fp) -> fp == fingerprint && id.endsWith(":22") }.keys.map { it.removeSuffix(":22") } +
+			vouched().filter { it.fp == fingerprint }.map { it.host }).distinct()
+
 	/** Drops the pin for [hostname]:[port]; the next connection pins whatever key it sees. */
 	@Synchronized
 	fun forget(hostname: String, port: Int) {
