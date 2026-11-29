@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import cz.mia.app.core.background.DrivingService
 import cz.mia.app.core.background.SamplingMode
+import cz.mia.app.core.background.canStart
+import cz.mia.app.core.background.canStop
 import cz.mia.app.data.db.AlertEntity
 import cz.mia.app.data.db.TelemetryEntity
 import cz.mia.app.features.alerts.AlertsViewModel
@@ -168,7 +170,7 @@ class MainActivity : ComponentActivity() {
 		val cycle1Telemetry by vm.cycle1Telemetry.collectAsState()
 		val cycle1Connection by vm.cycle1Connection.collectAsState()
 		val policy = policyVm.state.value
-		var isServiceRunning by remember { mutableStateOf(false) }
+		val serviceState by vm.serviceState.collectAsState()
 
 		LaunchedEffect(Unit) {
 			vm.initializeCycle1Telemetry()
@@ -200,11 +202,8 @@ class MainActivity : ComponentActivity() {
 				horizontalArrangement = Arrangement.spacedBy(8.dp)
 			) {
 				Button(
-					onClick = { 
-						startDrivingService()
-						isServiceRunning = true
-					},
-					enabled = !isServiceRunning,
+					onClick = { startDrivingService() },
+					enabled = serviceState.canStart(),
 					modifier = Modifier.weight(1f),
 					colors = ButtonDefaults.buttonColors(
 						containerColor = MaterialTheme.colorScheme.primary
@@ -216,11 +215,8 @@ class MainActivity : ComponentActivity() {
 				}
 				
 				OutlinedButton(
-					onClick = { 
-						stopDrivingService()
-						isServiceRunning = false
-					},
-					enabled = isServiceRunning,
+					onClick = { stopDrivingService() },
+					enabled = serviceState.canStop(),
 					modifier = Modifier.weight(1f),
 					colors = ButtonDefaults.outlinedButtonColors(
 						contentColor = MaterialTheme.colorScheme.error

@@ -88,6 +88,7 @@ requirements:
   evidence: implemented_untested
   implemented_in:
   - apps/android/app/src/main/java/cz/mia/app/core/background/DrivingService.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/background/DrivingServiceStatus.kt
   notes: The emulator instrumented test verifies service creation, the foreground notification and pause/resume state;
     it does not prove the full ANPR/DVR/OBD/BLE manager lifecycle.
   not_proven: Full manager lifecycle on a real phone with the vehicle peripherals.

@@ -78,8 +78,9 @@ class DrivingService : LifecycleService(), AlertSink {
 	private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 	private val binder = DrivingServiceBinder()
 
-	private val _serviceState = MutableStateFlow(ServiceState.STOPPED)
-	val serviceState: StateFlow<ServiceState> = _serviceState.asStateFlow()
+	/** Shared with the dashboard; set in [onCreate]. */
+	private lateinit var status: DrivingServiceStatus
+	val serviceState: StateFlow<ServiceState> get() = status.state
 
 	private val _vehicleData = MutableStateFlow(VehicleData())
 	val vehicleData: StateFlow<VehicleData> = _vehicleData.asStateFlow()
@@ -108,6 +109,7 @@ class DrivingService : LifecycleService(), AlertSink {
 		events = entryPoint.events()
 		connectivityObserver = entryPoint.connectivityObserver()
 		systemPolicyManager = entryPoint.systemPolicyManager()
+		status = entryPoint.serviceStatus()
 		enterForeground()
 	}
 
@@ -149,6 +151,8 @@ class DrivingService : LifecycleService(), AlertSink {
 
 	override fun onDestroy() {
 		super.onDestroy()
+		// Also when the system stops the service without ACTION_STOP, so the dashboard offers Start again.
+		status.set(ServiceState.STOPPED)
 		collectors?.cancel()
 		collectors = null
 		serviceScope.cancel()
@@ -161,7 +165,7 @@ class DrivingService : LifecycleService(), AlertSink {
 	}
 
 	private fun startService() {
-		_serviceState.value = ServiceState.STARTING
+		status.set(ServiceState.STARTING)
 		enterForeground()
 		
 		connectivityObserver.start(
@@ -190,7 +194,7 @@ class DrivingService : LifecycleService(), AlertSink {
 					name
 				}
 			}
-			_serviceState.value = if (failures.size == starters.size) ServiceState.ERROR else ServiceState.RUNNING
+			status.set(if (failures.size == starters.size) ServiceState.ERROR else ServiceState.RUNNING)
 		}
 	}
 
@@ -205,7 +209,7 @@ class DrivingService : LifecycleService(), AlertSink {
 	}
 
 	private fun stopService() {
-		_serviceState.value = ServiceState.STOPPING
+		status.set(ServiceState.STOPPING)
 		
 		connectivityObserver.stop()
 		collectors?.cancel()
@@ -219,11 +223,11 @@ class DrivingService : LifecycleService(), AlertSink {
 				anprManager.stopDetection()
 				dvrManager.stopRecording()
 				
-				_serviceState.value = ServiceState.STOPPED
+				status.set(ServiceState.STOPPED)
 				stopSelf()
 				
 			} catch (e: Exception) {
-				_serviceState.value = ServiceState.ERROR
+				status.set(ServiceState.ERROR)
 			}
 		}
 	}
@@ -258,12 +262,12 @@ class DrivingService : LifecycleService(), AlertSink {
 	}
 
 	private fun pauseService() {
-		_serviceState.value = ServiceState.PAUSED
+		status.set(ServiceState.PAUSED)
 		// Pause data collection but keep connections alive
 	}
 
 	private fun resumeService() {
-		_serviceState.value = ServiceState.RUNNING
+		status.set(ServiceState.RUNNING)
 		// Resume data collection
 	}
 
@@ -418,14 +422,11 @@ interface DrivingServiceEntryPoint {
 	fun voiceManager(): VoiceManager
 	fun carWarnings(): CarWarningAnnouncer
 	fun plateWatch(): PlateWatch
+	fun serviceStatus(): DrivingServiceStatus
 	fun cycle1Source(): Cycle1TelemetrySource
 	fun events(): EventRepository
 	fun connectivityObserver(): ConnectivityObserver
 	fun systemPolicyManager(): SystemPolicyManager
-}
-
-enum class ServiceState {
-	STOPPED, STARTING, RUNNING, PAUSED, STOPPING, ERROR
 }
 
 enum class AlertSeverity {

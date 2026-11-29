@@ -14,7 +14,9 @@ import androidx.test.espresso.IdlingResource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ServiceTestRule
+import dagger.hilt.android.EntryPointAccessors
 import cz.mia.app.core.background.DrivingService
+import cz.mia.app.core.background.DrivingServiceEntryPoint
 import cz.mia.app.core.background.ServiceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,6 +61,30 @@ class DrivingServiceInstrumentedTest {
         } finally {
             context.stopService(Intent(context, DrivingService::class.java))
         }
+    }
+
+    /** The dashboard reads the shared status; destroying the service, however it happens, must say STOPPED. */
+    @Test
+    fun destroyingTheService_setsTheSharedStatusToStopped() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        grantForegroundServiceRuntimePermissions(context)
+        val status = EntryPointAccessors.fromApplication(context, DrivingServiceEntryPoint::class.java).serviceStatus()
+
+        val binder = serviceRule.bindService(Intent(context, DrivingService::class.java))
+        val service = (binder as DrivingService.DrivingServiceBinder).getService()
+        context.startService(
+            Intent(context, DrivingService::class.java).apply { action = DrivingService.ACTION_RESUME },
+        )
+        awaitState(service, ServiceState.RUNNING)
+
+        context.stopService(Intent(context, DrivingService::class.java))
+        serviceRule.unbindService()
+
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (status.state.value != ServiceState.STOPPED && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(20)
+        }
+        assertEquals(ServiceState.STOPPED, status.state.value)
     }
 
     private fun awaitState(service: DrivingService, expected: ServiceState) {
