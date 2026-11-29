@@ -129,7 +129,7 @@ requirements:
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/OnboardingViewModel.kt
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/KnownPiStore.kt
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/SshEnroller.kt
-  - apps/android/app/src/main/java/cz/mia/app/core/onboarding/Ed25519Ssh.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/onboarding/PiSshClient.kt
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/PiDiscovery.kt
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/AuthServerClient.kt
   - apps/android/app/src/main/java/cz/mia/app/core/onboarding/ReleasePackageSource.kt

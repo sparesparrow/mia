@@ -112,7 +112,7 @@ class OnboardingViewModel @Inject constructor(
 			return UpdateResult(false, "download", null, ReleaseUnavailable.MESSAGE)
 		}
 		// Same pin as the enroll step (the fingerprint the machine holds for this Pi), ed25519 host keys only.
-		return SshUploader(FingerprintPinVerifier(fp), ::newEd25519SshClient).upload(pi.host, keys.keyPair(), pkg, onProgress)
+		return SshUploader(FingerprintPinVerifier(fp), ::newPinnedPiSshClient).upload(pi.host, keys.keyPair(), pkg, onProgress)
 	}
 
 	private companion object {

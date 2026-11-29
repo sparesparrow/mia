@@ -11,8 +11,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake
@@ -72,11 +75,12 @@ class TelemetryWebSocket(
     )
     override val telemetryFlow: SharedFlow<WebSocketMessage> = _telemetryFlow.asSharedFlow()
     
-    private val _stateFlow = MutableSharedFlow<WebSocketState>(
-        replay = 1,
-        extraBufferCapacity = 8
-    )
-    override val stateFlow: SharedFlow<WebSocketState> = _stateFlow.asSharedFlow()
+    /**
+     * Set synchronously where each change happens, never from a launched coroutine, so a later change cannot be
+     * overtaken by an earlier one (#325: a late initial Disconnected hid an open socket).
+     */
+    private val _stateFlow = MutableStateFlow<WebSocketState>(WebSocketState.Disconnected)
+    override val stateFlow: StateFlow<WebSocketState> = _stateFlow.asStateFlow()
 
     private val _ledStateFlow = MutableSharedFlow<LEDState>(
         replay = 1,
@@ -84,17 +88,6 @@ class TelemetryWebSocket(
     )
     val ledStateFlow: SharedFlow<LEDState> = _ledStateFlow.asSharedFlow()
 
-    init {
-        // Initialize state lazily to avoid issues during DI construction
-        try {
-            scope.launch {
-                _stateFlow.emit(WebSocketState.Disconnected)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error initializing state", e)
-        }
-      }
-    
     /**
      * Connect to the WebSocket server.
      */
@@ -116,13 +109,13 @@ class TelemetryWebSocket(
             reconnectAttempts = 0
         }
 
+        _stateFlow.value = WebSocketState.Connecting
         scope.launch {
             try {
-                _stateFlow.emit(WebSocketState.Connecting)
                 createAndConnectClient()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to connect", e)
-                _stateFlow.emit(WebSocketState.Error("Connection failed: ${e.message}", e))
+                _stateFlow.value = WebSocketState.Error("Connection failed: ${e.message}", e)
                 scheduleReconnect()
             }
         }
@@ -142,7 +135,7 @@ class TelemetryWebSocket(
                 Log.e(TAG, "Error closing WebSocket", e)
             } finally {
                 webSocketClient = null
-                _stateFlow.emit(WebSocketState.Disconnected)
+                _stateFlow.value = WebSocketState.Disconnected
             }
         }
     }
@@ -177,8 +170,8 @@ class TelemetryWebSocket(
                 reconnectAttempts = 0
                 reconnectJob?.cancel()
                 reconnectJob = null
+                _stateFlow.value = WebSocketState.Connected
                 scope.launch {
-                    _stateFlow.emit(WebSocketState.Connected)
                     // Resubscribe to previously subscribed devices
                     subscribedDevices.forEach { deviceId ->
                         sendSubscription("subscribe", deviceId)
@@ -203,8 +196,8 @@ class TelemetryWebSocket(
             override fun onClose(code: Int, reason: String?, remote: Boolean) {
                 Log.d(TAG, "WebSocket closed: code=$code, reason=$reason, remote=$remote")
                 webSocketClient = null
+                _stateFlow.value = WebSocketState.Disconnected
                 scope.launch {
-                    _stateFlow.emit(WebSocketState.Disconnected)
                     if (!isManualDisconnect) {
                         scheduleReconnect()
                     }
@@ -213,9 +206,7 @@ class TelemetryWebSocket(
             
             override fun onError(ex: Exception?) {
                 Log.e(TAG, "WebSocket error", ex)
-                scope.launch {
-                    _stateFlow.emit(WebSocketState.Error(ex?.message ?: "Unknown error", ex))
-                }
+                _stateFlow.value = WebSocketState.Error(ex?.message ?: "Unknown error", ex)
             }
         }
         
@@ -246,9 +237,7 @@ class TelemetryWebSocket(
         
         if (reconnectAttempts >= maxReconnectAttempts) {
             Log.w(TAG, "Max reconnect attempts reached")
-            scope.launch {
-                _stateFlow.emit(WebSocketState.Error("Max reconnect attempts reached"))
-            }
+            _stateFlow.value = WebSocketState.Error("Max reconnect attempts reached")
             return
         }
         

@@ -2,6 +2,8 @@ package cz.mia.app.features.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.mia.app.core.background.DrivingServiceStatus
+import cz.mia.app.core.background.ServiceState
 import cz.mia.app.data.remote.dto.Cycle1TelemetryEnvelope
 import cz.mia.app.data.remote.websocket.Cycle1TelemetrySource
 import cz.mia.app.data.remote.websocket.WebSocketState
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.stateIn
 class DashboardViewModel @Inject constructor(
 	private val repository: EventRepository,
 	private val cycle1Source: Cycle1TelemetrySource,
+	serviceStatus: DrivingServiceStatus,
 ) : ViewModel() {
 	val latest = repository.getTelemetry()
 		.map { it.firstOrNull() }
@@ -26,6 +29,9 @@ class DashboardViewModel @Inject constructor(
 	val cycle1Telemetry: StateFlow<Cycle1TelemetryEnvelope?> = cycle1Source.envelope
 
 	val cycle1Connection: StateFlow<WebSocketState> = cycle1Source.connection
+
+	/** The driving service's real state, for the Start and Stop buttons (REQ-AND-007). */
+	val serviceState: StateFlow<ServiceState> = serviceStatus.state
 
 	private var cycle1Lease: Cycle1TelemetrySource.Lease? = null
 

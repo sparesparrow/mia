@@ -88,6 +88,7 @@ requirements:
   evidence: implemented_untested
   implemented_in:
   - apps/android/app/src/main/java/cz/mia/app/core/background/DrivingService.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/background/DrivingServiceStatus.kt
   notes: The emulator instrumented test verifies service creation, the foreground notification and pause/resume state;
     it does not prove the full ANPR/DVR/OBD/BLE manager lifecycle.
   not_proven: Full manager lifecycle on a real phone with the vehicle peripherals.
@@ -353,6 +354,7 @@ requirements:
   implemented_in:
   - apps/android/app/src/main/java/cz/mia/app/ui/components/ConnectionStatus.kt
   - apps/android/app/src/main/java/cz/mia/app/MainActivity.kt
+  - apps/android/app/src/main/java/cz/mia/app/data/remote/websocket/TelemetryWebSocket.kt
   not_proven: The dashboard has not been rendered on a phone or against a real Pi. The test draws the section with a
     constructed telemetry envelope, not one received from the Pi.
 - id: REQ-AND-023
