@@ -185,3 +185,25 @@ button.mobile-menu-toggle {
     outline: 3px solid #fff;
     outline-offset: 2px;
 }
+
+/* Brand: MIA is the product mark in the header and the footer; SUZMATRA, the maker, appears only
+   as the "by SUZMATRA" line and the emblem beside the copyright (REQ-WEB-009, ADR-0030). */
+.site-page { --brand-accent: var(--accent-color, #ff0040); }
+.nav-brand h2 { display: inline-block; vertical-align: bottom; line-height: 0; margin: 0 6px 4px 0; }
+.nav-brand .brand-maker { display: inline-block; vertical-align: bottom; margin-bottom: 6px; }
+.nav-brand .tagline { display: block; }
+.nav-brand .brand-home { display: inline-block; color: inherit; text-decoration: none; }
+.mia-logo { display: block; height: 30px; width: auto; overflow: visible; }
+.footer-brand .mia-logo { height: 34px; }
+.mia-logo polyline, .mia-logo line { fill: none; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
+.mia-logo polyline { stroke: currentColor; }
+.mia-logo line { stroke: var(--brand-accent); }
+.mia-logo circle { fill: var(--brand-accent); }
+.brand-maker {
+    display: block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.12em;
+    opacity: 0.85;
+}
+.footer-bottom .maker-mark { display: block; height: 40px; width: auto; margin: 0 auto 8px; }

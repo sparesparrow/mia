@@ -35,6 +35,7 @@ beyond their status line.
 | [0027](0027-vercel-is-the-primary-web-address.md) | Vercel is the primary web address; GitHub Pages is a mirror | Accepted |
 | [0028](0028-in-app-ssh-terminal.md) | The app has an SSH terminal to the Pi, separate from the update key | Proposed |
 | [0029](0029-pi-web-console.md) | The Pi serves its own web console (settings, live voice and agent handoffs, setup checklist), read-only toward the car, local by default | Proposed |
+| [0030](0030-mia-product-mark-and-suzmatra-maker-mark.md) | MIA is the product mark in every header and footer; SUZMATRA is the maker's mark; the homepage is black and gold | Accepted |
 
 ## Template
 
