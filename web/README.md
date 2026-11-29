@@ -18,6 +18,9 @@ internal tools are maintained by hand.
 
 Every page below also exists in English under `<page>/en/`. Each box lists a page's
 sections (`#id` and heading) and, in the second line, the cards under that heading.
+Colours mark the kind of page: gold homepage, blue customer pages, purple press kit,
+green documentation, grey redirects and service files, orange external services. Dashed
+pink boxes are proposed improvements that are not built yet, tied to the part they would change.
 Arrows are links from the homepage, labelled with the section that holds them; the table after the diagram gives each page's source.
 
 ```mermaid
@@ -69,11 +72,47 @@ flowchart LR
     eleven["ElevenLabs: voice guides"]
   end
 
+  subgraph ideas["Proposed improvements (not built yet)"]
+    direction TB
+    ideaToday["Homepage #today: what works today<br/>with the evidence state of each feature,<br/>as the customer pages already have"]
+    ideaPilot["/pilot/ page instead of a GitHub issue:<br/>who the pilot is for, supported cars,<br/>the Startovač campaign once it is live"]
+    ideaPress["/press/: ready-made blurbs (1 line, 50 and 100 words),<br/>a press e-mail, real photos of the prototype<br/>instead of AI images that still say AI-SERVIS"]
+    ideaJour["/journalists/: share the Arzenál cards with the homepage<br/>from one YAML source, so the two copies cannot drift"]
+    ideaDocs["/docs/: a page for the site itself<br/>(this map, how to add a segment page)"]
+  end
+
   home -- "#pro-koho" --> customers
   home -- "#pro-koho" --> media
   home -- "#pro-koho" --> docs
   home -- "#posadka, #resistance" --> external
   docs ~~~ around
+  home -.- ideaToday
+  external -.- ideaPilot
+  media -.- ideaPress
+  customers -.- ideaJour
+  docs -.- ideaDocs
+
+  classDef homeNode fill:#fff3c4,stroke:#b8860b,color:#3d2c00
+  classDef customerNode fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
+  classDef mediaNode fill:#ede4ff,stroke:#6d28d9,color:#2e1065
+  classDef docsNode fill:#dcfce7,stroke:#15803d,color:#052e16
+  classDef aroundNode fill:#f1f1f1,stroke:#6b6b6b,color:#262626
+  classDef externalNode fill:#ffedd5,stroke:#c2410c,color:#431407
+  classDef idea fill:#ffffff,stroke:#be185d,stroke-width:2px,stroke-dasharray:6 4,color:#831843
+  class hero,free,weaponry,stories,prokoho,posadka,resistance,manifesto,neposlusnost homeNode
+  class tpl,business,family,musicians,journalists customerNode
+  class press mediaNode
+  class docsHome,roles docsNode
+  class aliases,old,files aroundNode
+  class github,eleven externalNode
+  class ideaToday,ideaPilot,ideaPress,ideaJour,ideaDocs idea
+  style home fill:#fffaeb,stroke:#b8860b
+  style customers fill:#eff6ff,stroke:#1d4ed8
+  style media fill:#f5f0ff,stroke:#6d28d9
+  style docs fill:#f0fdf4,stroke:#15803d
+  style around fill:#fafafa,stroke:#6b6b6b
+  style external fill:#fff7ed,stroke:#c2410c
+  style ideas fill:#fff1f6,stroke:#be185d,stroke-dasharray:6 4
 ```
 
 | Path | Audience | Source |
