@@ -176,8 +176,9 @@ class SshHostKeyReader(private val timeoutMs: Int = 5_000) : HostKeyReader {
 	override fun fingerprint(host: String): String? {
 		try {
 			val seen = AtomicReference<String?>(null) // written on sshj's reader thread, read here
-			// Only ssh-ed25519 is offered as host-key algorithm: a Pi without that key fails negotiation, which is null.
-			val client = newEd25519SshClient()
+			// ssh-ed25519 is offered first; a Pi without that key presents another type, which
+			// ed25519FingerprintOrNull turns into null.
+			val client = newPinnedPiSshClient()
 			client.addHostKeyVerifier(object : HostKeyVerifier {
 				override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
 					seen.set(ed25519FingerprintOrNull(Buffer.PlainBuffer().putPublicKey(key).compactData))

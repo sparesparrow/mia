@@ -65,7 +65,7 @@ class FingerprintPinVerifier(private val expectedFp: String) : HostKeyVerifier {
  */
 class SshEnroller(private val keys: KeyPair) : EnrollTransport {
 	override fun enroll(host: String, expectedFp: String, requestJson: String): EnrollOutcome {
-		val client = newEd25519SshClient()
+		val client = newPinnedPiSshClient()
 		try {
 			client.addHostKeyVerifier(FingerprintPinVerifier(expectedFp))
 			client.connectTimeout = TIMEOUT_MS
