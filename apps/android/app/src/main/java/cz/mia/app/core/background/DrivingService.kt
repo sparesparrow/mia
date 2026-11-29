@@ -28,6 +28,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -87,6 +88,9 @@ class DrivingService : LifecycleService(), AlertSink {
 
 	@Volatile
 	private var appliedSamplingMode: SamplingMode? = null
+
+	/** The managers' start; Stop cancels it, so a start still in progress cannot report RUNNING afterwards. */
+	private var startJob: Job? = null
 
 	/** The collectors run while the service runs; each is its own coroutine so one never blocks another. */
 	private var collectors: Job? = null
@@ -176,7 +180,8 @@ class DrivingService : LifecycleService(), AlertSink {
 		)
 		
 		startCollectors()
-		serviceScope.launch {
+		startJob?.cancel()
+		startJob = serviceScope.launch {
 			// One manager failing to start (no Bluetooth, no camera) must not stop the others or the collectors.
 			val starters = listOf(
 				"BLE" to suspend { bleManager.initialize() },
@@ -185,16 +190,9 @@ class DrivingService : LifecycleService(), AlertSink {
 				"ANPR" to suspend { anprManager.startDetection() },
 				"DVR" to suspend { dvrManager.startRecording() },
 			)
-			val failures = starters.mapNotNull { (name, start) ->
-				try {
-					start()
-					null
-				} catch (e: Exception) {
-					Log.e(TAG, "$name failed to start", e)
-					name
-				}
-			}
-			status.set(if (failures.size == starters.size) ServiceState.ERROR else ServiceState.RUNNING)
+			val result = startManagers(starters) { name, e -> Log.e(TAG, "$name failed to start", e) }
+			ensureActive() // a Stop or destroy during the last, non-suspending start must win
+			status.set(result)
 		}
 	}
 
@@ -210,25 +208,26 @@ class DrivingService : LifecycleService(), AlertSink {
 
 	private fun stopService() {
 		status.set(ServiceState.STOPPING)
+		startJob?.cancel()
+		startJob = null
 		
 		connectivityObserver.stop()
 		collectors?.cancel()
 		collectors = null
 		
 		serviceScope.launch {
-			try {
-				bleManager.disconnect()
-				mqttManager.disconnect()
-				obdManager.stopMonitoring()
-				anprManager.stopDetection()
-				dvrManager.stopRecording()
-				
-				status.set(ServiceState.STOPPED)
-				stopSelf()
-				
-			} catch (e: Exception) {
-				status.set(ServiceState.ERROR)
-			}
+			val result = stopManagers(
+				listOf<suspend () -> Unit>(
+					{ bleManager.disconnect() },
+					{ mqttManager.disconnect() },
+					{ obdManager.stopMonitoring() },
+					{ anprManager.stopDetection() },
+					{ dvrManager.stopRecording() },
+				),
+			)
+			ensureActive()
+			status.set(result)
+			if (result == ServiceState.STOPPED) stopSelf()
 		}
 	}
 
