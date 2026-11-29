@@ -53,7 +53,7 @@ class TerminalHostKeys(
 			return false
 		}
 		val id = "$hostname:$port"
-		val expected = pins()[id] ?: if (port == 22) vouched().firstOrNull { it.host == hostname }?.fp else null
+		val expected = pinFor(hostname, port)
 		lastCheck = when {
 			expected == null -> { pin(id, seen); HostKeyCheck.New(seen) }
 			expected == seen -> HostKeyCheck.Known(seen)
@@ -61,6 +61,11 @@ class TerminalHostKeys(
 		}
 		return lastCheck !is HostKeyCheck.Changed
 	}
+
+	/** The fingerprint expected at [hostname]:[port]: its pin, or on port 22 the onboarding wizard's vouched one. */
+	@Synchronized
+	fun pinFor(hostname: String, port: Int): String? =
+		pins()["$hostname:$port"] ?: if (port == 22) vouched().firstOrNull { it.host == hostname }?.fp else null
 
 	/** Drops the pin for [hostname]:[port]; the next connection pins whatever key it sees. */
 	@Synchronized

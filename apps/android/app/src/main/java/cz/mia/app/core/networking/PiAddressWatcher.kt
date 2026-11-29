@@ -1,8 +1,14 @@
 package cz.mia.app.core.networking
 
+import android.content.Context
 import android.util.Log
+import cz.mia.app.core.onboarding.KnownPiStore
+import cz.mia.app.core.onboarding.PrefsKnownPiStorage
 import cz.mia.app.core.onboarding.SshHostKeyReader
 import cz.mia.app.core.storage.PreferencesRepository
+import cz.mia.app.core.terminal.TerminalHostKeys
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -34,6 +40,7 @@ import kotlinx.coroutines.runInterruptible
  */
 @Singleton
 class PiAddressWatcher @Inject constructor(
+	@ApplicationContext private val context: Context,
 	private val connection: PiConnectionProvider,
 	private val prefs: PreferencesRepository,
 	private val mdns: MdnsDiscovery,
@@ -68,7 +75,7 @@ class PiAddressWatcher @Inject constructor(
 			if (prefs.readPiSettings().address.isBlank() || endpoint == null) {
 				null
 			} else {
-				follower.check(endpoint, prefs.piHostFingerprint()).also { outcome ->
+				follower.check(endpoint, pinFor(endpoint.host)).also { outcome ->
 					when (outcome) {
 						is FollowOutcome.Pinned -> prefs.setPiHostFingerprint(outcome.fingerprint)
 						is FollowOutcome.Moved -> {
@@ -85,6 +92,19 @@ class PiAddressWatcher @Inject constructor(
 			Log.w(TAG, "Pi address check failed", e)
 			null
 		}
+
+	/**
+	 * The pinned key, or for a Pi entered before this pin existed, the key already trusted for that host: the one the
+	 * Terminal pinned on port 22, or the one the onboarding wizard vouched for. It is pinned here from then on.
+	 */
+	private suspend fun pinFor(host: String): String? {
+		prefs.piHostFingerprint()?.let { return it }
+		val earlier = TerminalHostKeys(File(File(context.noBackupFilesDir, "terminal"), "known_hosts")) {
+			KnownPiStore(PrefsKnownPiStorage(context)).known()
+		}.pinFor(host, 22) ?: return null
+		prefs.setPiHostFingerprint(earlier)
+		return earlier
+	}
 
 	private suspend fun candidates(port: Int): List<String> {
 		val announced = try {

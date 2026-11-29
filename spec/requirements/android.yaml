@@ -481,6 +481,7 @@ requirements:
   evidence: implemented_and_ci_tested
   acceptance:
   - The first time the entered address answers, the Pi's ed25519 host-key fingerprint is pinned; entering a different address drops the pin
+  - A Pi entered before this pin existed takes the key the Terminal already pinned for that host on port 22, or the one the onboarding wizard vouched for
   - A Pi that stays at its address is checked by one SSH handshake, not one per check
   - When the address does not answer, the mDNS announcement and the hosts with the API port open on the tether, hotspot and Wi-Fi subnets (at most one /24 each) are tried, and the address moves to the first that shows the pinned key, keeping scheme, port and key
   - A host with another key, or no key, is never chosen, and without a pin the address never moves
@@ -492,6 +493,7 @@ requirements:
   - apps/android/app/src/main/java/cz/mia/app/core/networking/PiConnectionProvider.kt
   - apps/android/app/src/main/java/cz/mia/app/core/storage/PreferencesRepository.kt
   - apps/android/app/src/main/java/cz/mia/app/MIAApplication.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/terminal/TerminalHostKeys.kt
   decisions:
   - ADR-0016
   not_proven: The decision logic (pin, verify once, move only to the pinned key, subnet bounds) is unit tested. The
