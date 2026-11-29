@@ -16,46 +16,64 @@ internal tools are maintained by hand.
 
 ## Site map
 
-Every page below also exists in English under `<page>/en/`. Arrows are links from
-the homepage; the table after the diagram gives each page's source.
+Every page below also exists in English under `<page>/en/`. Each box lists a page's
+sections (`#id` and heading) and, in the second line, the cards under that heading.
+Arrows are links from the homepage, labelled with the section that holds them; the table after the diagram gives each page's source.
 
 ```mermaid
-flowchart TD
-  home["<b>/</b> homepage, hand-written gonzo manifest<br/>Manifest · Neposlušnost · Arzenál · Příběhy ·<br/>Pro koho · Posádka (voice guides) · Odboj"]
-
-  subgraph customers["For customers (template.html + i18n)"]
-    business["/business/<br/>businesses and fleets"]
-    family["/family/<br/>families"]
-    musicians["/musicians/<br/>musicians"]
-    journalists["/journalists/<br/>journalists"]
+flowchart LR
+  subgraph home["/ homepage (hand-written gonzo manifest)"]
+    direction TB
+    hero["Hero: NEŽÁDEJ O SVOLENÍ<br/>OBD-II jen čte · Pi + ESP32 · 0 žádostí"]
+    free["Free ride. Doslova."]
+    weaponry["#weaponry Arzenál pro digitální gerilu<br/>Anti-stalker · Černá kniha SPZ · Detektor kriminálky<br/>Ruce na volantu · Auto mluví · Kamera, co nespí"]
+    stories["#stories Příběhy z fronty<br/>Tlačítka na volantu · MIA v továrních reprácích"]
+    prokoho["#pro-koho Pro koho je MIA<br/>8 cards: 4 customer pages, 3 roles, media"]
+    posadka["#posadka Zeptej se posádky<br/>Holly · Rimmer · Kryten"]
+    resistance["#resistance Připoj se k odboji (pilot)"]
+    manifesto["#manifesto Manifest neposlušnosti"]
+    neposlusnost["#neposlusnost Neposlušnost: svoboda zespodu<br/>quotes with sources"]
+    hero ~~~ free ~~~ weaponry ~~~ stories ~~~ prokoho ~~~ posadka ~~~ resistance ~~~ manifesto ~~~ neposlusnost
   end
 
-  subgraph media["For media (press-template.html)"]
-    press["/press/<br/>facts, project status,<br/>images, DPIA template"]
+  subgraph customers["Customer pages (template.html + i18n/&lt;segment&gt;.yaml)"]
+    direction TB
+    tpl["Every customer page: hero → #scenarios → #today Co funguje dnes (6 cards)<br/>→ #tech Technologie (Pi · ESP32 · phone · open code) → #pilot"]
+    business["/business/ Firmy a flotily<br/>Obchodníci na cestách · Technici v terénu<br/>Vedení na zadním sedadle"]
+    family["/family/ Rodiny<br/>Rodiče a děti · Partneři<br/>Babičky a dědové za volantem"]
+    musicians["/musicians/ Hudebníci<br/>DJ z kufru · Kapela · Sólisti"]
+    journalists["/journalists/ Novináři (gonzo voice)<br/>scenarios = the homepage Arzenál and Příběhy"]
+    tpl ~~~ business & family & musicians & journalists
+  end
+
+  subgraph media["Media (press-template.html)"]
+    press["/press/ Tiskové podklady<br/>#facts Základní fakta · Co funguje dnes<br/>Dva hlasy · Soukromí<br/>#images Obrázky · #contact Kontakt"]
   end
 
   subgraph docs["Documentation (MkDocs)"]
     docsHome["/docs/"]
     roles["/docs/for/&lt;role&gt;/<br/>developers · mechanics · testers"]
+    direction TB
+    docsHome --> roles
   end
 
   subgraph around["Around the pages"]
+    direction TB
     aliases["/developers/ /mechanics/ /testers/<br/>redirect to /docs/for/&lt;role&gt;/"]
     old["/customers/&lt;segment&gt;.html<br/>redirect to /&lt;segment&gt;/"]
     files["404.html · robots.txt · sitemap.xml"]
   end
 
-  subgraph external["Outside the site, linked from the homepage"]
+  subgraph external["Outside the site"]
     github["GitHub: code, issues, pilot"]
     eleven["ElevenLabs: voice guides"]
   end
 
-  home --> business & family & musicians & journalists
-  home --> press
-  home --> docsHome
-  docsHome --> roles
-  customers ~~~ around
-  roles ~~~ external
+  home -- "#pro-koho" --> customers
+  home -- "#pro-koho" --> media
+  home -- "#pro-koho" --> docs
+  home -- "#posadka, #resistance" --> external
+  docs ~~~ around
 ```
 
 | Path | Audience | Source |
