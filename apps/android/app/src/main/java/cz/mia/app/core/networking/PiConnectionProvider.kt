@@ -47,6 +47,15 @@ class PiConnectionProvider @Inject constructor(
 
     fun current(): PiConnection = _connections.value
 
+    /**
+     * The same Pi answered at [address] (it showed the pinned host key): keeps the key and makes the new address
+     * current before returning (REQ-AND-030).
+     */
+    suspend fun follow(address: String) {
+        prefs.movePiAddress(address)
+        _connections.value = resolvePiConnection(address, prefs.readPiSettings().apiKey, defaults)
+    }
+
     /** Stores the address and key, and makes them current before returning. */
     suspend fun save(address: String, apiKey: String) {
         prefs.setPiSettings(address, apiKey)

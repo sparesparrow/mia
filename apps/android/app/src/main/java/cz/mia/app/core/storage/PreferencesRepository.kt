@@ -41,6 +41,7 @@ class PreferencesRepository @Inject constructor(
 		val ANPR_REGION = stringPreferencesKey("anpr_region")
 		val PI_ADDRESS = stringPreferencesKey("pi_address")
 		val PI_API_KEY = stringPreferencesKey("pi_api_key")
+		val PI_HOST_FP = stringPreferencesKey("pi_host_fp")
 	}
 
 	private val scope = CoroutineScope(Dispatchers.IO)
@@ -109,11 +110,28 @@ class PreferencesRepository @Inject constructor(
 
 	suspend fun readPiSettings(): PiSettings = piSettings.first()
 
+	/**
+	 * Stores what the user entered. A different address may be a different Pi, so the pinned host key is dropped and
+	 * the next check pins the key of the Pi at the new address.
+	 */
 	suspend fun setPiSettings(address: String, apiKey: String) {
 		context.dataStore.edit { prefs ->
+			if (prefs[Keys.PI_ADDRESS] != address) prefs.remove(Keys.PI_HOST_FP)
 			prefs[Keys.PI_ADDRESS] = address
 			prefs[Keys.PI_API_KEY] = apiKey
 		}
+	}
+
+	/** The ssh-ed25519 fingerprint of the Pi the user entered, or null until it has been read (REQ-AND-030). */
+	suspend fun piHostFingerprint(): String? = context.dataStore.data.first()[Keys.PI_HOST_FP]
+
+	suspend fun setPiHostFingerprint(fingerprint: String) {
+		context.dataStore.edit { it[Keys.PI_HOST_FP] = fingerprint }
+	}
+
+	/** The same Pi found at another address: the key and the pinned host key stay. */
+	suspend fun movePiAddress(address: String) {
+		context.dataStore.edit { it[Keys.PI_ADDRESS] = address }
 	}
 
 	fun vin(): Flow<String> = vin
