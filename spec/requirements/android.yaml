@@ -353,6 +353,7 @@ requirements:
   implemented_in:
   - apps/android/app/src/main/java/cz/mia/app/ui/components/ConnectionStatus.kt
   - apps/android/app/src/main/java/cz/mia/app/MainActivity.kt
+  - apps/android/app/src/main/java/cz/mia/app/data/remote/websocket/TelemetryWebSocket.kt
   not_proven: The dashboard has not been rendered on a phone or against a real Pi. The test draws the section with a
     constructed telemetry envelope, not one received from the Pi.
 - id: REQ-AND-023
