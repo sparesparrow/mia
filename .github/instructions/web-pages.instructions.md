@@ -19,7 +19,7 @@ applyTo:
   - shared site copy (status banner, "what works today", press kit) in `web/i18n/site.yaml`
   - segment copy in `web/i18n/<segment>.yaml`
   - segment styling in `web/customers/<segment>/`
-- Publish no prices or performance figures the requirement registry does not support (ADR-0010, REQ-WEB-002). The site map is in `web/README.md`.
+- Publish no prices or performance figures the requirement registry does not support (ADR-0010, REQ-WEB-002). The site map is in `web/README.md`: a colour-coded mermaid diagram of every page and its sections, plus a table of sources. Update both in the same PR when a page or homepage section is added, renamed or removed; dashed pink boxes there are proposals, not built pages.
 - `web/voice-chat.html` and `web/voice-chat.js` are runtime-facing pages. If they change, verify their WebSocket and HTTP assumptions still match the FastAPI boundary and current `/ws` behavior.
 - The journalists and gonzo surface is partly hand-authored and has its own monitor loop. If you change that area, also audit `web/GONZO-MONITOR-README.md`, `web/monitor-gonzo.py`, and `web/start-gonzo-monitor.sh`.
 - Related docs: [web/README.md](../../web/README.md), [web/GONZO-MONITOR-README.md](../../web/GONZO-MONITOR-README.md), [README.md](../../README.md), and [../copilot-instructions.md](../copilot-instructions.md).

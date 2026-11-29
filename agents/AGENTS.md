@@ -57,6 +57,11 @@ uvicorn services.agents_api:app --host 0.0.0.0 --port 8042
 # http://localhost:8080/agents/
 ```
 
+The `web/agents/` page is an internal tool: the publish workflow leaves it out, so it never reaches
+<https://mia-suzmatra.vercel.app/>. The public site's voice guides are the three homepage agents Holly, Rimmer and
+Kryten (`#posadka`), which live in the ElevenLabs workspace, not in this directory. The site map in
+[web/README.md](../web/README.md) shows what is published and where.
+
 ## Platform Exports
 
 | Platform | Format | Location |
