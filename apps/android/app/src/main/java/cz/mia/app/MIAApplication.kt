@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import cz.mia.app.core.background.RetentionWorker
 import cz.mia.app.core.background.HealthPingWorker
 import cz.mia.app.core.background.MetricsWorker
+import cz.mia.app.core.networking.PiAddressWatcher
 import dagger.hilt.android.HiltAndroidApp
 import io.sentry.android.core.SentryAndroid
 import javax.inject.Inject
@@ -24,6 +25,9 @@ class MIAApplication : Application(), Configuration.Provider {
 
 	@Inject
 	lateinit var workerFactory: HiltWorkerFactory
+
+	@Inject
+	lateinit var piAddressWatcher: PiAddressWatcher
 
 	override fun onCreate() {
 		super.onCreate()
@@ -36,6 +40,8 @@ class MIAApplication : Application(), Configuration.Provider {
 		scheduleRetentionWorker()
 		scheduleHealthPingWorker()
 		scheduleMetricsWorker()
+		// The Pi gets a new address on every network; follow it there (REQ-AND-030).
+		piAddressWatcher.start()
 	}
 
 	override fun onTerminate() {

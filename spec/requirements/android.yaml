@@ -475,3 +475,30 @@ requirements:
   decisions:
   - ADR-0028
   not_proven: The emulator, keys, host-key policy and UTF-8 reader are unit tested, and SshTerminalSession was run from a JVM against the prototype Pi (login, PTY size and resize, UTF-8, less on the alternate screen, exit status, a changed host key refused). The screen, the soft keyboard input, the Keystore-sealed terminal key and Add phone key have not been tried on a phone. No line reflow, wide characters take one cell, no mouse reporting.
+- id: REQ-AND-030
+  title: Pi address follows the Pi
+  statement: When the Pi no longer answers at the address entered in Settings, the app shall find it at its new address
+    on the phone's USB tether, hotspot or Wi-Fi and store that address with the same key, but only at a host that shows
+    the ssh-ed25519 host key pinned for the entered Pi.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The first time the entered address answers, the Pi's ed25519 host-key fingerprint is pinned; entering a different address drops the pin
+  - A Pi entered before this pin existed takes the key the Terminal already pinned for that host on port 22, or the one the onboarding wizard vouched for
+  - A Pi that stays at its address is checked by one SSH handshake, not one per check
+  - When the address does not answer, the mDNS announcement and the hosts with the API port open on the tether, hotspot and Wi-Fi subnets (at most one /24 each) are tried, and the address moves to the first that shows the pinned key, keeping scheme, port and key
+  - A host with another key, or no key, is never chosen, and without a pin the address never moves
+  - Reachability is a TCP connect, so no request and no key goes to a candidate before its key matches
+  - While the Pi cannot be found the check backs off from 30 s to 5 min
+  implemented_in:
+  - apps/android/app/src/main/java/cz/mia/app/core/networking/PiAddressFollower.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/networking/PiAddressWatcher.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/networking/PiConnectionProvider.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/storage/PreferencesRepository.kt
+  - apps/android/app/src/main/java/cz/mia/app/MIAApplication.kt
+  - apps/android/app/src/main/java/cz/mia/app/core/terminal/TerminalHostKeys.kt
+  decisions:
+  - ADR-0016
+  not_proven: The decision logic (pin, verify once, move only to the pinned key, subnet bounds) is unit tested. The
+    watcher, the subnet sweep, NsdManager on a tether interface and the SSH handshake have not run on a phone. The Pi is
+    recognised by its SSH host key while the API key goes to port 8000 in cleartext (ADR-0016), so a machine that relays
+    the Pi's SSH port but serves its own API could still receive the key. The Terminal keeps its own address.
