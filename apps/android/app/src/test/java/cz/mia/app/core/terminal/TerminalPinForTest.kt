@@ -50,4 +50,16 @@ class TerminalPinForTest {
 		assertEquals(fingerprintOf(keyA), keys.pinFor("10.0.0.5", 22))
 		assertNull(keys.pinFor("192.168.4.1", 8022))
 	}
+
+	@Test
+	fun theHostsWhereThePiWasSeenBeforeAreItsPinsOnPort22AndItsVouchedHosts() {
+		val file = pins()
+		TerminalHostKeys(file).check("10.81.80.165", 22, keyA)
+		TerminalHostKeys(file).check("mia", 22, keyA)
+		TerminalHostKeys(file).check("10.0.0.7", 22, keyB)
+		TerminalHostKeys(file).check("10.0.0.8", 2222, keyA)
+		val keys = TerminalHostKeys(file) { listOf(KnownPi(fingerprintOf(keyA), "192.168.4.1"), KnownPi(fingerprintOf(keyB), "10.0.0.9")) }
+		assertEquals(listOf("10.81.80.165", "mia", "192.168.4.1"), keys.hostsFor(fingerprintOf(keyA)))
+		assertEquals(emptyList<String>(), keys.hostsFor("SHA256:nobody"))
+	}
 }
