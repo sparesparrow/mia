@@ -88,6 +88,24 @@ docker compose -f infra/docker/docker-compose.yml up          # full stack (orch
 docker compose -f infra/docker/docker-compose.dev.yml up      # dev mode with volume mounts
 ```
 
+### Web (static site)
+
+```bash
+cd web && npm install
+cd web && npm test          # rebuilds web/dist/ and runs scripts/build-smoke.js
+cd web && npm run serve     # local preview
+```
+
+The published site is <https://mia-suzmatra.vercel.app/> (mirror on GitHub Pages). [web/README.md](web/README.md)
+holds the site map: a colour-coded mermaid diagram of every page with its sections, and the table of which source
+builds each page. Read it before changing the site, and update both the diagram and the table in the same PR when a
+page or a homepage section is added, renamed or removed. Its dashed pink boxes are proposed improvements, not built
+pages: move a box into its group when the improvement ships. `web/dist/` is generated; edit `web/template.html`,
+`web/press-template.html`, `web/i18n/*.yaml` and `web/scripts/generatePages.js`, or the hand-written
+`web/index.html` and `web/en/index.html`. "What works today" lists only behaviour whose requirement is
+`implemented_and_ci_tested` or better (ADR-0010, REQ-WEB-002). `web/team/`, `web/agents/` and `web/voice-chat.html` are
+internal tools and are not published. Area guidance: `.github/instructions/web-pages.instructions.md`.
+
 ## Architecture
 
 > For complete architecture, data flow diagrams, and component details, see [spec/architecture/README.md](spec/architecture/README.md).
