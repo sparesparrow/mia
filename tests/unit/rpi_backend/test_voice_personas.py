@@ -21,6 +21,7 @@ from services.voice_fsm import (
     Wake,
 )
 from services.voice_fsm.bridge import RouterBridge
+from services.voice_fsm.classes import ACTION_CLASSES
 from services.voice_fsm.events import FINISHED
 from services.voice_fsm.personas import (
     LANGUAGES,
@@ -29,7 +30,7 @@ from services.voice_fsm.personas import (
     load_personas,
     parse_persona,
 )
-from services.voice_fsm.phrases import DEFAULT_PHRASES, SAMPLE_PARAMS
+from services.voice_fsm.phrases import ACTION_WORDS, DEFAULT_PHRASES, SAMPLE_PARAMS
 from services.voice_fsm.safety import SAFETY_FRAGMENTS, WARNING_KEYS, render_fragment
 from services.voice_fsm.settings_store import FILE_NAME, SettingsStore
 from services.voice_fsm.wire import (
@@ -136,6 +137,50 @@ def test_codes_are_said_as_words_of_the_language():
         BOOK.render("language.unknown", {"language": "de"}, "mia", "en")
         == "I can't speak de."
     )
+
+
+def test_every_action_has_words_in_both_languages():
+    assert set(ACTION_WORDS) == set(ACTION_CLASSES)
+    for name, words in ACTION_WORDS.items():
+        assert len(words) == 3 and all(w and "." not in w for w in words), name
+
+
+@pytest.mark.parametrize("persona", BOOK.names)
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_driver_hears_actions_as_words_never_as_codes(persona, language):
+    # The router's labels ("system status") are words already; the codes are the dotted names.
+    for name in (n for n in ACTION_CLASSES if "." in n):
+        announce = BOOK.render(
+            "chain.announce", {"parts": [name], "seconds": 5.0}, persona, language
+        )
+        refused = BOOK.render("chain.refused", {"part": name}, persona, language)
+        for text in (announce, refused):
+            assert name not in text and "{" not in text, (persona, language, text)
+
+
+def test_actions_read_as_a_sentence_in_each_language():
+    parts = {"parts": ["lights.on", "read.voltage", "volume.down"], "seconds": 5.0}
+    assert BOOK.render("chain.announce", parts, "mia", "en").startswith(
+        "I will turn the lights on, read the battery voltage and turn the volume down in 5 seconds."
+    )
+    assert BOOK.render("chain.announce", parts, "mia", "cs").startswith(
+        "Za 5 sekund rozsvítím světla, přečtu napětí baterie a ztlumím zvuk."
+    )
+    assert BOOK.render("chain.refused", {"part": "dtc.clear"}, "mia", "cs").startswith(
+        "Nemůžu vymazat chybové kódy."
+    )
+    # A name missing from the table still makes a sentence rather than a code.
+    assert BOOK.render("chain.refused", {"part": "x.y"}, "holly", "en").startswith(
+        "Can't do that."
+    )
+
+
+@pytest.mark.parametrize("persona", BOOK.names)
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_silence_never_sends_and_she_says_nothing_was_sent(persona, language):
+    text = BOOK.render("confirm.timeout", {}, persona, language).lower()
+    said = ("nothing", "not sent") if language == "en" else ("nic", "neodesl")
+    assert any(word in text for word in said), text
 
 
 @pytest.mark.parametrize(

@@ -5,18 +5,23 @@ The machine only knows phrase keys. ``render_phrase`` fills a template with the 
 but may not add new ones, so every key it uses is one the machine really says.
 
 The Czech lines ask for "yes" and "no": speech recognition is English until Czech recognition exists (#179).
+
+Actions reach the phrases as codes (``lights.on``, ``ecu.write``, the router's labels); ``localise`` says them as
+words of the language, so the driver never hears a code. In English an action is a verb phrase that follows
+"I will" or "I can't"; Czech needs two forms, the first person future for ``parts`` ("Za 5 sekund rozsvítím
+světla") and the infinitive for ``part`` ("Nemůžu vymazat chybové kódy").
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 DEFAULT_PHRASES: Dict[str, str] = {
     "chain.announce": "I will {parts} in {seconds:.0f} seconds. Say stop or press cancel.",
-    "chain.refused": "I can't do that: {part}.",
+    "chain.refused": "I can't {part}. I read the car's control units but never write to them.",
     "chain.dictation_alone": "A note has to be on its own. Say it again without the rest.",
     "message.confirm": "Send it? Say yes or no.",
-    "confirm.timeout": "No answer, so I did not send it.",
+    "confirm.timeout": "No answer, so I sent nothing. Silence is not a yes.",
     "intent.unknown": "Sorry, I didn't understand.",
     "note.empty": "The note was empty.",
     "message.arrived": "New message from {sender}.",
@@ -29,11 +34,11 @@ DEFAULT_PHRASES: Dict[str, str] = {
 }
 
 DEFAULT_PHRASES_CS: Dict[str, str] = {
-    "chain.announce": "Za {seconds:.0f} sekund provedu: {parts}. Řekněte stop nebo stiskněte zrušit.",
-    "chain.refused": "Tohle udělat nemůžu: {part}.",
+    "chain.announce": "Za {seconds:.0f} sekund {parts}. Řekněte stop nebo stiskněte zrušit.",
+    "chain.refused": "Nemůžu {part}. Řídicí jednotky auta jen čtu, nikdy do nich nezapisuju.",
     "chain.dictation_alone": "Poznámku řekněte samostatně, bez dalších příkazů.",
     "message.confirm": "Odeslat? Řekněte yes, nebo no.",
-    "confirm.timeout": "Bez odpovědi, takže se nic neodeslalo.",
+    "confirm.timeout": "Bez odpovědi nic neposílám. Mlčení není souhlas.",
     "intent.unknown": "Promiňte, tomu nerozumím.",
     "note.empty": "Poznámka byla prázdná.",
     "message.arrived": "Nová zpráva od {sender}.",
@@ -75,12 +80,112 @@ _WORDS: Dict[str, Dict[str, Dict[str, str]]] = {
 }
 
 
+# Every action in ``classes.ACTION_CLASSES`` as words: (English, Czech future, Czech infinitive). A test checks that
+# the two tables name the same actions.
+ACTION_WORDS: Dict[str, Tuple[str, str, str]] = {
+    "read.voltage": (
+        "read the battery voltage",
+        "přečtu napětí baterie",
+        "přečíst napětí baterie",
+    ),
+    "read.coolant": (
+        "read the coolant temperature",
+        "přečtu teplotu motoru",
+        "přečíst teplotu motoru",
+    ),
+    "read.rpm": ("read the engine speed", "přečtu otáčky", "přečíst otáčky"),
+    "read.ignition": (
+        "check the ignition",
+        "zjistím stav zapalování",
+        "zjistit stav zapalování",
+    ),
+    "dtc.read": ("read the fault codes", "přečtu chybové kódy", "přečíst chybové kódy"),
+    "system status": (
+        "report the system status",
+        "řeknu stav systému",
+        "říct stav systému",
+    ),
+    "processor temperature": (
+        "read the processor temperature",
+        "přečtu teplotu procesoru",
+        "přečíst teplotu procesoru",
+    ),
+    "engine telemetry": (
+        "read the engine data",
+        "přečtu data z motoru",
+        "přečíst data z motoru",
+    ),
+    "connected devices": (
+        "list the connected devices",
+        "vyjmenuju připojená zařízení",
+        "vyjmenovat připojená zařízení",
+    ),
+    "feature list": ("tell you what I can do", "řeknu, co umím", "říct, co umím"),
+    "turn lights on": ("turn the lights on", "rozsvítím světla", "rozsvítit světla"),
+    "turn lights off": ("turn the lights off", "zhasnu světla", "zhasnout světla"),
+    "lights.on": ("turn the lights on", "rozsvítím světla", "rozsvítit světla"),
+    "lights.off": ("turn the lights off", "zhasnu světla", "zhasnout světla"),
+    "volume.up": ("turn the volume up", "zesílím zvuk", "zesílit zvuk"),
+    "volume.down": ("turn the volume down", "ztlumím zvuk", "ztlumit zvuk"),
+    "note.dictate": ("take a note", "zapíšu poznámku", "zapsat poznámku"),
+    "note.save": ("save the note", "uložím poznámku", "uložit poznámku"),
+    "message.send": ("send the message", "pošlu zprávu", "poslat zprávu"),
+    "call.place": ("make the call", "zavolám", "zavolat"),
+    "dtc.clear": (
+        "clear the fault codes",
+        "vymažu chybové kódy",
+        "vymazat chybové kódy",
+    ),
+    "dpf.regenerate": (
+        "regenerate the particulate filter",
+        "spustím regeneraci filtru pevných částic",
+        "spustit regeneraci filtru pevných částic",
+    ),
+    "ecu.write": (
+        "write to a control unit",
+        "zapíšu do řídicí jednotky",
+        "zapsat do řídicí jednotky",
+    ),
+}
+
+# An action missing from the table: a refusal still makes a sentence, a list still names it without dots.
+_UNKNOWN_ACTION = {"en": "do that", "cs": "udělat tohle"}
+_AND = {"en": "and", "cs": "a"}
+
+
+def _action(name: str, language: str, infinitive: bool) -> str:
+    words = ACTION_WORDS.get(name)
+    if words is None:
+        return name.replace(".", " ").replace("_", " ")
+    if language == "cs":
+        return words[2] if infinitive else words[1]
+    return words[0]
+
+
+def _join(items: List[str], language: str) -> str:
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {_AND.get(language, 'and')} {items[-1]}"
+
+
 def localise(params: Mapping[str, Any], language: str) -> Dict[str, Any]:
-    """Codes such as ``quiet`` or ``cs`` become words of ``language``; anything else is kept as it is."""
+    """Codes such as ``quiet``, ``cs`` or ``lights.on`` become words of ``language``; anything else is kept."""
     values = dict(params)
     for key, words in _WORDS.items():
         if isinstance(values.get(key), str):
             values[key] = words.get(language, {}).get(values[key], values[key])
+    if isinstance(values.get("part"), str):
+        part = values["part"]
+        values["part"] = (
+            _action(part, language, infinitive=True)
+            if part in ACTION_WORDS
+            else _UNKNOWN_ACTION.get(language, _UNKNOWN_ACTION["en"])
+        )
+    if isinstance(values.get("parts"), (list, tuple)):
+        values["parts"] = _join(
+            [_action(str(p), language, infinitive=False) for p in values["parts"]],
+            language,
+        )
     return values
 
 

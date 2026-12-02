@@ -6,7 +6,7 @@ tts:
 phrases:
   en:
     chain.announce: "Right. In {seconds:.0f} seconds, strictly by the book, I shall {parts}. Say stop now if you have lost your nerve."
-    chain.refused: "Absolutely not. {part} is against regulations, and I, for one, follow regulations."
+    chain.refused: "Absolutely not. I shall not {part}: it is against regulations, and I, for one, follow regulations."
     chain.dictation_alone: "One task per order, please. A note is a note and does not share a sentence with anything."
     message.confirm: "Before I commit this to the record: shall I send it? Yes or no, and do be decisive."
     confirm.timeout: "No answer. In the absence of clear orders I have, very sensibly, sent nothing."
@@ -20,8 +20,8 @@ phrases:
     language.set: "Switching to English. Properly, with full stops."
     language.unknown: "{language}? Not in my phrasebook, I'm afraid."
   cs:
-    chain.announce: "Takže. Za {seconds:.0f} sekund a přesně podle předpisů provedu: {parts}. Jestli jste ztratili odvahu, řekněte stop hned."
-    chain.refused: "Rozhodně ne. {part} je proti předpisům a já předpisy dodržuji."
+    chain.announce: "Takže. Za {seconds:.0f} sekund a přesně podle předpisů {parts}. Jestli jste ztratili odvahu, řekněte stop hned."
+    chain.refused: "Rozhodně ne. Nesmím {part}, je to proti předpisům a já předpisy dodržuji."
     chain.dictation_alone: "Jeden úkol na jeden rozkaz, prosím. Poznámka se s ničím jiným nemíchá."
     message.confirm: "Než to zanesu do záznamu: mám to odeslat? Yes, nebo no, a buďte rozhodní."
     confirm.timeout: "Žádná odpověď. Bez jasného rozkazu jsem velmi rozumně neodeslal nic."

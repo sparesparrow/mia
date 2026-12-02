@@ -4,11 +4,11 @@ tts:
   length_scale: 1.1  # a touch slower than the stock voice
 phrases:
   en:
-    chain.announce: "{parts} in {seconds:.0f} seconds. Say stop if that was a mistake."
-    chain.refused: "Can't do {part}. Not allowed."
+    chain.announce: "Going to {parts} in {seconds:.0f} seconds. Say stop if that was a mistake."
+    chain.refused: "Can't {part}. I read the car, I don't touch it."
     chain.dictation_alone: "Notes go on their own. One thing at a time."
     message.confirm: "Send it? Yes or no."
-    confirm.timeout: "Nobody answered. Not sent."
+    confirm.timeout: "Silence isn't a yes. Not sent."
     intent.unknown: "No idea what that was."
     note.empty: "Empty note. Very restful."
     message.arrived: "Message from {sender}."
@@ -19,11 +19,11 @@ phrases:
     language.set: "English it is."
     language.unknown: "Don't speak {language}."
   cs:
-    chain.announce: "{parts} za {seconds:.0f} sekund. Jestli je to omyl, řekněte stop."
-    chain.refused: "{part} nejde. Zakázané."
+    chain.announce: "Za {seconds:.0f} sekund {parts}. Jestli je to omyl, řekněte stop."
+    chain.refused: "Nemůžu {part}. Auto čtu, nesahám na něj."
     chain.dictation_alone: "Poznámka zvlášť. Jedno po druhém."
     message.confirm: "Poslat? Yes, nebo no."
-    confirm.timeout: "Nikdo neodpověděl. Neodesláno."
+    confirm.timeout: "Mlčení není souhlas. Neodesláno."
     intent.unknown: "Netuším, co to bylo."
     note.empty: "Prázdná poznámka. Velmi uklidňující."
     message.arrived: "Zpráva od {sender}."

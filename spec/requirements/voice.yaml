@@ -230,6 +230,8 @@ requirements:
   - In every persona and in Czech and English, every warning starts with the shared fragment (value, unit,
     recommendation); a persona's one framing sentence follows only while the car is not moving
   - Every persona words every phrase key in both languages
+  - An action is said as words of the language, never as its code; a list of actions reads as one sentence, and an
+    action missing from the word table is still a sentence ("I can't do that")
   - A persona is switched by name or to the next one, an unknown one is refused aloud, and the language is set to
     Czech or English; both are reported in the settings, remembered, and also work by the English spoken commands
   - Peers receive the words of each spoken phrase in the persona and language in use
