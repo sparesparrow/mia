@@ -498,7 +498,7 @@
             }
 
             function mountGuide(name) {
-                if (!mount || !CREW[name]) {
+                if (!mount || !CREW[name] || current === name) {
                     return;
                 }
                 current = name;

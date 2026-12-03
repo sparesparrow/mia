@@ -221,7 +221,8 @@ for (const [file, home] of HOMEPAGES) {
     check(ids.every(Boolean) && new Set(ids).size === guides.length,
         `${file} maps every voice guide to a distinct agent ID`);
     check((home.match(/id="crew-widget"/g) || []).length === 1, `${file} has one empty widget mount point`);
-    check(!/<elevenlabs-convai\\b/i.test(home) && !/<script[^>]+src=["']https:\\/\\/unpkg\\.com\\/@elevenlabs\\/convai-widget-embed/i.test(home),
+    check(!home.includes('<elevenlabs-convai') &&
+        !home.includes('<script src="https://unpkg.com/@elevenlabs/convai-widget-embed'),
         `${file} does not mount the widget or load ElevenLabs on initial page load`);
     check(home.includes('https://unpkg.com/@elevenlabs/convai-widget-embed@0.28.0')
         && home.includes("scriptState === 'loaded'"), `${file} loads an exact widget version only on demand`);
