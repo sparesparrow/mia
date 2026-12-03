@@ -175,7 +175,7 @@ def test_obd_json_pub_reaches_api_consumer():
                 "coolant_temp_c": 88,
                 "timestamp": "2026-12-03T12:00:00",
             }
-            await publisher.send_multipart([b"obd/telemetry", json.dumps(payload).encode()])
+            publisher.send_multipart([b"obd/telemetry", json.dumps(payload).encode()])
             for _ in range(100):
                 if api_main.telemetry_cache.get("obd_worker", {}).get("source") == "obd/telemetry":
                     break
