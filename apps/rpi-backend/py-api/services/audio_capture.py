@@ -16,6 +16,12 @@ Environment variables:
   AUDIO_SOURCE        — auto | usb | phone (default: auto): the phone while it streams, else the local device
   AUDIO_INGEST_PORT   — loopback PULL port the API pushes the phone's frames to (default: 5566)
   MIC_TAIL_SEC        — how long the phone path stays muted after MIA stops speaking (default: 0.8)
+  AUDIO_CAPTURE_BACKEND — supervised (default when arecord exists) | sounddevice | pyaudio | simulation
+
+The supervised backend (ADR-0031) records with arecord from the microphone ``services.audio_route`` picks — a USB
+card (also how a jack-plugged microphone reaches the Pi) or, when the driver chose it, a Bluetooth headset or
+speakerphone — and follows devices that appear and disappear without restarting. Without any device it is the 30 ms
+pacer for the phone's microphone, exactly like the simulation loop.
 """
 
 import os
@@ -78,6 +84,12 @@ try:
     from services.mic_source import MicSource, source_mode, tail_seconds
 except ImportError:  # pragma: no cover - same package as this file
     MicSource = None
+
+try:
+    from services.audio_route import AudioRouter
+    from services.capture_supervisor import ArecordStream, CaptureSupervisor
+except ImportError:  # pragma: no cover - same package as this file
+    AudioRouter = None
 
 running = True
 
@@ -272,6 +284,53 @@ def capture_simulation(pub_socket):
         time.sleep(interval)
 
 
+def capture_backend() -> str:
+    """``AUDIO_CAPTURE_BACKEND``, defaulting to the supervised arecord loop wherever arecord exists."""
+    import shutil
+
+    chosen = os.environ.get("AUDIO_CAPTURE_BACKEND", "").strip().lower()
+    if chosen in ("supervised", "sounddevice", "pyaudio", "simulation"):
+        return chosen
+    if AudioRouter is not None and shutil.which("arecord"):
+        return "supervised"
+    return "sounddevice" if SOUNDDEVICE_AVAILABLE else ("pyaudio" if PYAUDIO_AVAILABLE else "simulation")
+
+
+def capture_supervised(pub_socket):
+    """Record from the policy's microphone, following hot-plug, and pace silence in between (ADR-0031)."""
+    router = AudioRouter()
+    silence = b"\x00" * (CHUNK_FRAMES * SAMPLE_WIDTH)
+
+    def publish(frame):
+        try:
+            pub_socket.send_multipart([b"mia/audio/raw", frame], zmq.NOBLOCK)
+        except zmq.Again:
+            pass
+
+    def frame_for(local):
+        if local is None and mic_source is None:
+            return silence  # no device and no phone path: plain silence keeps the tick
+        return gated(local)
+
+    def resolve():
+        if DEVICE_INDEX is not None:
+            return None  # an explicit sounddevice index is not an ALSA name; the old backends handle it
+        return router.input()
+
+    logger.info("Supervised capture: the chosen microphone, following devices as they come and go")
+    CaptureSupervisor(
+        resolve=resolve,
+        open_stream=lambda alsa: ArecordStream(alsa, SAMPLE_RATE),
+        frame_for=frame_for,
+        publish=publish,
+        running=lambda: running,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        frame_bytes=CHUNK_FRAMES * SAMPLE_WIDTH,
+        frame_sec=CHUNK_DURATION_MS / 1000.0,
+    ).run()
+
+
 def main():
     global running
 
@@ -303,8 +362,14 @@ def main():
 
     start_phone_ingest_listener(ctx)
 
+    backend = capture_backend()
+    logger.info(f"  Capture backend: {backend}")
     try:
-        if SOUNDDEVICE_AVAILABLE:
+        if backend == "supervised":
+            capture_supervised(pub)
+        elif backend == "simulation":
+            capture_simulation(pub)
+        elif backend == "sounddevice" and SOUNDDEVICE_AVAILABLE:
             try:
                 capture_with_sounddevice(pub)
             except Exception as e:
@@ -314,7 +379,7 @@ def main():
                 else:
                     logger.warning("No working audio device — running in simulation mode")
                     capture_simulation(pub)
-        elif PYAUDIO_AVAILABLE:
+        elif backend in ("sounddevice", "pyaudio") and PYAUDIO_AVAILABLE:
             try:
                 capture_with_pyaudio(pub)
             except Exception as e:

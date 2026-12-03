@@ -36,6 +36,8 @@ beyond their status line.
 | [0028](0028-in-app-ssh-terminal.md) | The app has an SSH terminal to the Pi, separate from the update key | Proposed |
 | [0029](0029-pi-web-console.md) | The Pi serves its own web console (settings, live voice and agent handoffs, setup checklist), read-only toward the car, local by default | Proposed |
 | [0030](0030-mia-product-mark-and-suzmatra-maker-mark.md) | MIA is the product mark in every header and footer; SUZMATRA is the maker's mark; the homepage is black and gold | Accepted |
+| [0031](0031-audio-routing-bluetooth-usb-jack-and-phone.md) | MIA is heard on the best speaker there is (Bluetooth via BlueALSA, USB, jack, or the phone) and hears the microphone the driver chose | Accepted |
+| [0032](0032-voice-alerts-and-driver-hints.md) | MIA speaks unasked only for alerts (Pi, speaker, car link) and setup hints; the Pi warns from car data while no phone is connected | Proposed |
 
 ## Template
 

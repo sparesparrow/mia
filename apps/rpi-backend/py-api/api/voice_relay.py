@@ -10,6 +10,8 @@ DEALER to the router's loopback ROUTER socket and forwards binary frames both wa
 - The router's frames wait in a queue of ``OUTBOX_LIMIT`` for the WebSocket; a console that stops reading
   is closed with 1013, as in the simulated backend.
 - A text frame is refused with 1003, like in ``voice_console``.
+- With each ping, ``voice-console.alive`` in ``MIA_RUNTIME_DIR`` is touched, so TTS knows a phone console is there to
+  speak MIA's replies when the driver chose the phone speaker (ADR-0031).
 
 Authentication happens in ``voice_console.serve`` before this runs.
 """
@@ -31,6 +33,13 @@ except ImportError:  # pragma: no cover - pyzmq is a hard requirement of the API
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
+
+try:
+    from services.audio_route import touch_console_alive
+except ImportError:  # pragma: no cover - the services package sits next to api on the Pi
+
+    def touch_console_alive() -> None:
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +128,8 @@ async def _ping(s: _Session) -> None:
             await s.sock.send(PING, zmq.NOBLOCK)
         except zmq.Again:
             pass
+        # While a phone console is connected, TTS may let the phone speak MIA's replies (ADR-0031).
+        touch_console_alive()
         await asyncio.sleep(PING_SEC)
 
 

@@ -19,6 +19,10 @@ StandardError=journal
 Environment=PYTHONPATH=/opt/mia/apps/rpi-backend/py-api
 # /var/lib/mia, owned by the service user: the voice console keeps its settings there (ADR-0019).
 StateDirectory=mia
+# /run/mia: voice-console.alive tells TTS a phone console can speak MIA's replies (ADR-0031).
+RuntimeDirectory=mia
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 
 [Install]
 WantedBy=multi-user.target
