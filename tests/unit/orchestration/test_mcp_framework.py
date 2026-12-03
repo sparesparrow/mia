@@ -3,7 +3,7 @@
 import pytest
 from orchestration.mcp.modules.shared.mcp_framework import MCPError, MCPServer, MCPMessage, WebSocketTransport, create_tool
 
-pytestmark = pytest.mark.req("REQ-ORCH-003")
+pytestmark = pytest.mark.req("REQ-ORCH-003", "REQ-NFR-003")
 
 
 @pytest.mark.asyncio
@@ -56,6 +56,17 @@ async def test_mcp_server_initialization():
     assert server.version == "1.0.0"
     assert len(server.tools) == 0
     assert not server.initialized
+
+
+def test_mcp_error_serializes_status_and_message():
+    error = MCPError(-32602, "Missing parameters", {"field": "name"})
+
+    assert error.to_dict() == {
+        "status": -32602,
+        "code": -32602,
+        "message": "Missing parameters",
+        "data": {"field": "name"},
+    }
 
 
 def test_mcp_message_invalid_json_raises_parse_error():
