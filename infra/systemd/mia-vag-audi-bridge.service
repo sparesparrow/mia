@@ -1,6 +1,6 @@
 [Unit]
 Description=MIA VAG/Audi Read-Only OBD-II Bridge
-Documentation=https://github.com/sparesparrow/ai-servis/docs/automotive/raspberry-pi-audi-integration.md
+Documentation=https://github.com/sparesparrow/mia/blob/main/docs/automotive/raspberry-pi-audi-integration.md
 After=network.target zmq-broker.service mia-serial-bridge.service
 Wants=zmq-broker.service
 Requires=zmq-broker.service

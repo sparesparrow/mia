@@ -211,3 +211,15 @@ class TestContractDocumentation:
             pytest.skip(f"{rel_path} does not exist yet")
         content = path.read_text(encoding="utf-8")
         assert len(content.strip()) > 20, f"{rel_path} appears empty or placeholder-only"
+
+    @pytest.mark.parametrize(("service", "expected_doc"), [
+        ("mia-vag-audi-bridge.service", "docs/automotive/raspberry-pi-audi-integration.md"),
+        ("mia-citroen-bridge.service", "docs/automotive/citroen-integration.md"),
+    ])
+    def test_automotive_service_documentation_links_resolve(self, service: str, expected_doc: str):
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(str(SYSTEMD_DIR / service), encoding="utf-8")
+        documentation = cp.get("Unit", "Documentation", fallback="")
+        expected_url = f"https://github.com/sparesparrow/mia/blob/main/{expected_doc}"
+        assert documentation == expected_url
+        assert (REPO_ROOT / expected_doc).is_file()

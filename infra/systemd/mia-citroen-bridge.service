@@ -1,6 +1,6 @@
 [Unit]
 Description=MIA Citroën OBD-II Telemetry Bridge
-Documentation=https://github.com/sparesparrow/ai-servis/docs/automotive/citroen-integration.md
+Documentation=https://github.com/sparesparrow/mia/blob/main/docs/automotive/citroen-integration.md
 After=network.target zmq-broker.service
 Wants=zmq-broker.service
 
