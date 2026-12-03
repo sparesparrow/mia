@@ -171,6 +171,14 @@ jobs:
           if [ "$drifted" -eq 1 ]; then
             echo "::warning::Schema drift detected — run 'python schemas/generate.py --all' and commit the result"
           fi
+      - name: Detect vehicle telemetry binding drift (fails the job)
+        run: |
+          mkdir -p /tmp/fb-vehicle
+          flatc --python -o /tmp/fb-vehicle schemas/vehicle_telemetry.fbs
+          flatc --cpp --gen-mutable --scoped-enums -o /tmp/fb-vehicle schemas/vehicle_telemetry.fbs
+          diff /tmp/fb-vehicle/Mia/VehicleTelemetry.py schemas/generated/python/Mia/VehicleTelemetry.py
+          diff /tmp/fb-vehicle/Mia/DpfStatus.py schemas/generated/python/Mia/DpfStatus.py
+          diff /tmp/fb-vehicle/vehicle_telemetry_generated.h schemas/generated/cpp/vehicle_telemetry_generated.h
       - name: Detect voice schema drift (fails the job)
         run: |
           # voice.fbs is new and has no history of stale bindings, so unlike the step above this one is strict.
