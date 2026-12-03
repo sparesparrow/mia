@@ -274,7 +274,8 @@ for (const [file, home] of HOMEPAGES) {
     check(Boolean(all['Referrer-Policy']), 'vercel.json sets a Referrer-Policy');
     check(all['X-Frame-Options'] === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(all['Content-Security-Policy'] || ''),
         'vercel.json forbids framing by other sites');
-    check(!/microphone/.test(all['Permissions-Policy'] || ''), 'vercel.json leaves the microphone to the voice guides');
+    check(all['Permissions-Policy'] === 'camera=(), geolocation=(), microphone=(self), payment=(), usb=()',
+        'vercel.json permits microphone access only from the site origin');
     const reportOnly = headersFor('/((?!docs/).*)')['Content-Security-Policy-Report-Only'] || '';
     const listHtml = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory()
         ? listHtml(path.join(dir, e.name))
