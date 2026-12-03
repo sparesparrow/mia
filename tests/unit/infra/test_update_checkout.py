@@ -268,11 +268,11 @@ def test_an_ignored_file_that_becomes_a_parent_directory_stops_the_deploy(tmp_pa
     """A target foo/bar would make checkout remove the ignored local file named foo."""
     checkout, first, _ = _origin_and_checkout(
         tmp_path,
-        {".gitignore": "foo\\n", "api.py": "v1\\n"},
-        {".gitignore": "foo\\n", "api.py": "v2\\n", "foo/bar": "target\\n"},
+        {".gitignore": "foo\n", "api.py": "v1\n"},
+        {".gitignore": "foo\n", "api.py": "v2\n", "foo/bar": "target\n"},
         force_add=("foo/bar",),
     )
-    (checkout / "foo").write_text("operator data\\n")
+    (checkout / "foo").write_text("operator data\n")
 
     result = _run(checkout)
 
@@ -280,19 +280,19 @@ def test_an_ignored_file_that_becomes_a_parent_directory_stops_the_deploy(tmp_pa
     assert "foo" in result.stderr
     assert "nothing was changed" in result.stderr
     assert _git(checkout, "rev-parse", "HEAD") == first
-    assert (checkout / "foo").read_text() == "operator data\\n"
+    assert (checkout / "foo").read_text() == "operator data\n"
 
 
 def test_an_ignored_directory_that_becomes_a_file_stops_the_deploy(tmp_path):
     """A target file named models would remove the ignored models/ directory and its contents."""
     checkout, first, _ = _origin_and_checkout(
         tmp_path,
-        {".gitignore": "models\\n", "api.py": "v1\\n"},
-        {".gitignore": "models\\n", "api.py": "v2\\n", "models": "target file\\n"},
+        {".gitignore": "models\n", "api.py": "v1\n"},
+        {".gitignore": "models\n", "api.py": "v2\n", "models": "target file\n"},
         force_add=("models",),
     )
     (checkout / "models").mkdir()
-    (checkout / "models" / "voice.onnx").write_text("operator model data\\n")
+    (checkout / "models" / "voice.onnx").write_text("operator model data\n")
 
     result = _run(checkout)
 
@@ -300,4 +300,4 @@ def test_an_ignored_directory_that_becomes_a_file_stops_the_deploy(tmp_path):
     assert "models/voice.onnx" in result.stderr
     assert "nothing was changed" in result.stderr
     assert _git(checkout, "rev-parse", "HEAD") == first
-    assert (checkout / "models" / "voice.onnx").read_text() == "operator model data\\n"
+    assert (checkout / "models" / "voice.onnx").read_text() == "operator model data\n"
