@@ -211,6 +211,11 @@ const readWebFile = (file) => {
     }
 };
 const HOMEPAGES = [['index.html', readWebFile('index.html')], ['en/index.html', read('en/index.html')]];
+const czechHomepage = HOMEPAGES[0][1];
+check(czechHomepage.includes('<nav class="gonzo-nav" aria-label="Hlavní navigace">'),
+    'index.html gives the primary navigation a Czech accessible name');
+check(czechHomepage.includes('aria-label="Přepnout hudbu na pozadí"'),
+    'index.html localizes the background-music button for Czech screen readers');
 for (const [file, home] of HOMEPAGES) {
     const guides = ['holly', 'rimmer', 'kryten'];
     check(home.includes('id="posadka"'), `${file} has the crew section (#posadka)`);
