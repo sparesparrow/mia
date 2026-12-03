@@ -317,9 +317,9 @@ def test_installed_units_outside_the_core_set_are_refreshed_not_enabled(pi):
 def test_every_installed_code_tree_is_root_owned_and_not_group_or_world_writable(pi):
     """Root-run services import these paths; the checkout owner's UID/GID must never survive the copy."""
     text = INSTALL_SCRIPT.read_text()
-    match = re.search(r"INSTALL_PATHS=\\((.*?)\\)", text, re.DOTALL)
-    assert match, "the install code paths must remain explicit"
-    paths = re.findall(r"^\\s+([A-Za-z0-9_./-]+)$", match.group(1), re.MULTILINE)
+    assert "INSTALL_PATHS=(" in text
+    block = text.split("INSTALL_PATHS=(", 1)[1].split(")", 1)[0]
+    paths = [line.strip() for line in block.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     assert paths
     for path in paths:
         assert f"chown -R root:root {pi.install}/{path}" in pi.calls
