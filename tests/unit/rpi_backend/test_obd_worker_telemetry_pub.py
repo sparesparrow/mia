@@ -47,9 +47,10 @@ def make_worker(obd):
     for worker in workers:
         worker.running = False
         for sock in (worker.broker_socket, worker.telemetry_socket):
-            if sock is not None:
+            if sock is not None and not sock.closed:
                 sock.close(0)
-        worker.context.term()
+        if not worker.context.closed:
+            worker.context.term()
 
 
 def _subscribed_sub(worker, zmq):
