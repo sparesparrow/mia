@@ -48,7 +48,7 @@ requirements:
 - id: REQ-NET-004
   title: BLE advertising
   statement: The Pi shall advertise itself over BLE as a MIA OBD-II adapter via BlueZ D-Bus.
-  evidence: implemented_untested
+  evidence: implemented_and_ci_tested
   implemented_in:
   - apps/rpi-backend/py-api/services/ble_advertiser.py
   services:
@@ -56,7 +56,7 @@ requirements:
 - id: REQ-NET-005
   title: BLE OBD GATT service
   statement: The Pi shall bridge Android OBD commands received over the Nordic UART Service to ZeroMQ.
-  evidence: implemented_untested
+  evidence: implemented_and_ci_tested
   implemented_in:
   - apps/rpi-backend/py-api/services/ble_obd_service.py
   services:

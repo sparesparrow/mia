@@ -3,6 +3,26 @@
 ## Overview
 Bluetooth Low Energy (BLE) GATT services for ESP32 to Android communication in MIA system.
 
+## Raspberry Pi OBD UART profile (REQ-NET-004, REQ-NET-005)
+
+The Raspberry Pi BlueZ services expose the compatibility profile below. This is distinct from
+the ESP32 telemetry/control profile documented later in this file.
+
+| Element | UUID | BlueZ properties / meaning |
+|---|---|---|
+| GATT primary service | `00001101-0000-1000-8000-00805F9B34FB` | Legacy SPP UUID retained for Android discovery compatibility |
+| Advertised compatibility UUID | `6E400001-B5A3-F393-E0A9-E50E24DCCA9E` | Nordic UART Service UUID is included in advertising; the Pi currently registers the SPP UUID as its GATT primary service |
+| TX characteristic | `6E400002-B5A3-F393-E0A9-E50E24DCCA9E` | `write`, `write-without-response`; Android sends ASCII ELM327 OBD commands |
+| RX characteristic | `6E400003-B5A3-F393-E0A9-E50E24DCCA9E` | `notify`, `read`; Pi returns ASCII ELM327 responses terminated by CR and `>` |
+
+The advertised device name is `MIA OBD-II Adapter`. The Pi registers one primary GATT
+service at `/org/bluez/mia/obd/service0`, with TX and RX characteristics below that path.
+This compatibility profile is intentionally read/command transport only; it does not claim
+that the Pi implements the separate FFF0-FFF8 telemetry, configuration or OTA services.
+
+The BLE advertiser and GATT application are checked against this table with a simulated
+D-Bus/BlueZ layer in `tests/unit/rpi_backend/test_ble_gatt_contract.py`.
+
 ## Service UUIDs
 - **Telemetry Service**: `0xFFF0`
 - **Command Service**: `0xFFF1`
