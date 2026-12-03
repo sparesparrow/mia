@@ -151,9 +151,14 @@ def _origin_and_checkout(tmp_path: Path, first: dict, second: dict, force_add=()
     commits = []
     for files in (first, second):
         for old in [p for p in origin.iterdir() if p.name != ".git"]:
-            old.unlink()
+            if old.is_dir():
+                shutil.rmtree(old)
+            else:
+                old.unlink()
         for name, content in files.items():
-            (origin / name).write_text(content)
+            target = origin / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
         _git(origin, "add", "-A")
         for name in force_add:
             if name in files:
@@ -256,3 +261,43 @@ def test_the_checkout_sees_ignored_files_and_renames_and_checks_its_result():
     assert "diff --name-only --no-renames -z HEAD" in text
     # A tree that still differs from the target after the checkout fails the deploy instead of being installed.
     assert "status --porcelain --untracked-files=no" in text
+
+
+
+def test_an_ignored_file_that_becomes_a_parent_directory_stops_the_deploy(tmp_path):
+    """A target foo/bar would make checkout remove the ignored local file named foo."""
+    checkout, first, _ = _origin_and_checkout(
+        tmp_path,
+        {".gitignore": "foo\\n", "api.py": "v1\\n"},
+        {".gitignore": "foo\\n", "api.py": "v2\\n", "foo/bar": "target\\n"},
+        force_add=("foo/bar",),
+    )
+    (checkout / "foo").write_text("operator data\\n")
+
+    result = _run(checkout)
+
+    assert result.returncode != 0
+    assert "foo" in result.stderr
+    assert "nothing was changed" in result.stderr
+    assert _git(checkout, "rev-parse", "HEAD") == first
+    assert (checkout / "foo").read_text() == "operator data\\n"
+
+
+def test_an_ignored_directory_that_becomes_a_file_stops_the_deploy(tmp_path):
+    """A target file named models would remove the ignored models/ directory and its contents."""
+    checkout, first, _ = _origin_and_checkout(
+        tmp_path,
+        {".gitignore": "models\\n", "api.py": "v1\\n"},
+        {".gitignore": "models\\n", "api.py": "v2\\n", "models": "target file\\n"},
+        force_add=("models",),
+    )
+    (checkout / "models").mkdir()
+    (checkout / "models" / "voice.onnx").write_text("operator model data\\n")
+
+    result = _run(checkout)
+
+    assert result.returncode != 0
+    assert "models/voice.onnx" in result.stderr
+    assert "nothing was changed" in result.stderr
+    assert _git(checkout, "rev-parse", "HEAD") == first
+    assert (checkout / "models" / "voice.onnx").read_text() == "operator model data\\n"
