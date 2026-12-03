@@ -25,10 +25,10 @@ if [[ -n "$SSH_KEY" ]]; then
     rsync_ssh+=(-i "$SSH_KEY")
 fi
 target="$RPI_USER@$RPI_HOST"
-remote_dir="$HOME/$REMOTE_SOURCE"
+remote_dir="~/$REMOTE_SOURCE"
 
 echo "Syncing repository to $target:$remote_dir ..."
-ssh "${ssh_opts[@]}" "$target" "mkdir -p '$remote_dir'"
+ssh "${ssh_opts[@]}" "$target" "mkdir -p \"\$HOME/$REMOTE_SOURCE\""
 rsync -az --delete \
     --exclude='.git' \
     --exclude='.worktrees' \

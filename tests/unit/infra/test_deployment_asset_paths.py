@@ -6,7 +6,6 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-pytestmark = pytest.mark.req("REQ-DEP-002", "REQ-DEP-003")
 
 
 def _docker_copy_sources(dockerfile: Path):
@@ -20,12 +19,14 @@ def _docker_copy_sources(dockerfile: Path):
             yield from parts[1:-1]
 
 
+@pytest.mark.req("REQ-DEP-002")
 def test_edge_dockerfile_copy_sources_exist():
     dockerfile = ROOT / "infra/docker/Dockerfile.edge"
     missing = [source for source in _docker_copy_sources(dockerfile) if not (ROOT / source).exists()]
     assert not missing, f"Dockerfile.edge COPY sources do not exist: {missing}"
 
 
+@pytest.mark.req("REQ-DEP-003")
 def test_rpi_deployment_manifest_sources_exist():
     manifest = yaml.safe_load((ROOT / "infra/deploy/rpi-deploy.yml").read_text(encoding="utf-8"))
     missing = [
@@ -36,6 +37,7 @@ def test_rpi_deployment_manifest_sources_exist():
     assert not missing, f"Raspberry Pi deployment sources do not exist: {missing}"
 
 
+@pytest.mark.req("REQ-DEP-003")
 def test_deployment_manifest_does_not_reference_pre_restructure_modules():
     manifest = (ROOT / "infra/deploy/rpi-deploy.yml").read_text(encoding="utf-8")
     assert "modules/hardware-bridge/" not in manifest
