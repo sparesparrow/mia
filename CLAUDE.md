@@ -150,3 +150,7 @@ Production target is `/opt/mia/` on Raspberry Pi. Systemd services defined in `i
 - MCP modules follow initialize/shutdown lifecycle pattern
 - Error handling returns structured dicts with `status` and `message` keys
 - Environment config via `.env` (see `.env.example`)
+
+## Agent prompts and profiles
+
+@AGENTS.md
