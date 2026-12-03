@@ -2,7 +2,10 @@
   "mcpServers": {
     "mcp-prompts": {
       "command": "mcp-prompts",
-      "args": []
+      "args": [
+        "--profile",
+        "embedded-iot,agent-workflow"
+      ]
     }
   }
 }
