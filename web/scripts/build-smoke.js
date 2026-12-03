@@ -220,11 +220,13 @@ for (const [file, home] of HOMEPAGES) {
     const ids = guides.map((g) => (home.match(new RegExp(`${g}:\\s*'(agent_[a-z0-9]+)'`)) || [])[1]);
     check(ids.every(Boolean) && new Set(ids).size === guides.length,
         `${file} maps every voice guide to a distinct agent ID`);
-    check((home.match(/id="crew-widget"/g) || []).length === 1, `${file} has one widget mount point`);
-    check(home.includes('https://unpkg.com/@elevenlabs/convai-widget-embed'),
-        `${file} loads the widget embed script`);
-    check(/ElevenLabs/.test(home) && home.includes('class="crew-note"'),
-        `${file} says the guides run through ElevenLabs`);
+    check((home.match(/id="crew-widget"/g) || []).length === 1, `${file} has one empty widget mount point`);
+    check(!/<elevenlabs-convai\\b/i.test(home) && !/<script[^>]+src=["']https:\\/\\/unpkg\\.com\\/@elevenlabs\\/convai-widget-embed/i.test(home),
+        `${file} does not mount the widget or load ElevenLabs on initial page load`);
+    check(home.includes('https://unpkg.com/@elevenlabs/convai-widget-embed@0.28.0')
+        && home.includes("scriptState === 'loaded'"), `${file} loads an exact widget version only on demand`);
+    check(home.includes('id="crew-consent"') && home.includes('aria-describedby="crew-disclosure"')
+        && home.includes('class="crew-note"'), `${file} shows an accessible consent gate and retention disclosure`);
 }
 
 // 9. Homepage structure, lazy images, robots.txt and sitemap.xml (REQ-WEB-004).
