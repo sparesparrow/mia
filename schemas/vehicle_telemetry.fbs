@@ -4,23 +4,23 @@ enum DpfStatus : byte { Normal = 0, Regenerating = 1, Warning = 2, Critical = 3 
 
 table VehicleTelemetry {
   // Engine data
-  rpm: float;
-  speed_kmh: float;
-  coolant_temp_c: float;
-  oil_temperature_c: float;
-  battery_voltage: float;
+  rpm: float (id: 0);
+  speed_kmh: float (id: 1);
+  coolant_temp_c: float (id: 2);
+  oil_temperature_c: float (id: 3);
+  battery_voltage: float (id: 4);
 
   // DPF data
-  dpf_soot_load_percent: float;
-  dpf_soot_mass_g: float;
-  dpf_regeneration_status: DpfStatus;
-  eolys_additive_level_percent: float;
-  eolys_additive_level_l: float;
+  dpf_soot_load_percent: float (id: 5);
+  dpf_soot_mass_g: float (id: 6);
+  dpf_regeneration_status: DpfStatus (id: 7);
+  eolys_additive_level_percent: float (id: 8);
+  eolys_additive_level_l: float (id: 9);
 
   // Additional sensors
-  intake_air_temp_c: float;
-  fuel_level_percent: float;
-  engine_load_percent: float;
+  intake_air_temp_c: float (id: 10);
+  fuel_level_percent: float (id: 11);
+  engine_load_percent: float (id: 12);
 
-  timestamp: uint64;
+  timestamp: uint64 (id: 13);
 }

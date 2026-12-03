@@ -135,6 +135,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y flatbuffers-compiler
+      - name: Enforce FlatBuffers wire compatibility
+        run: |
+          # vehicle_telemetry.fbs is the source of the table included by both mia.fbs
+          # and the CTEL wire wrapper. Compare against the frozen pre-ID snapshot:
+          # explicit IDs must preserve the existing implicit field positions.
+          flatc --conform schemas/baseline/vehicle_telemetry.fbs -- schemas/vehicle_telemetry.fbs
       - name: Validate schemas compile
         run: |
           mkdir -p /tmp/fb-validate
