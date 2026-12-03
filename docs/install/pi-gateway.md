@@ -25,7 +25,8 @@ Background and troubleshooting: [Production deployment](../PRODUCTION_DEPLOYMENT
    - brings the checkout to `origin/main` (or `MIA_DEPLOY_REF`), running git as the checkout's owner. It stops,
      listing the paths, when local changes (ignored files the commit tracks included) differ from that commit; it
      never deletes untracked data;
-   - copies the code to `/opt/mia` and makes `/opt/mia` itself root-owned;
+   - copies the code to `/opt/mia`, makes every installed code tree and the Python venv root-owned and non-writable by group/other, and keeps only `/opt/mia/data` writable by `mia`;
+   - stores Piper voice models in `/var/lib/mia-tts/piper`, a root-owned directory, so the root-run TTS service never loads models replaceable by `mia`;
    - installs the API's requirements (`apps/rpi-backend/py-api/requirements.txt`) into the venv
      `/opt/mia/venv`, never into the system Python;
    - points `/usr/local/bin/mia-python` and `MIA_PYTHON` in `/etc/mia/environment` at that venv;

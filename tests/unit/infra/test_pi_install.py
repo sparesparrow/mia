@@ -92,6 +92,7 @@ def pi(tmp_path_factory):
         "MIA_BASE_PYTHON": sys.executable,
         "MIA_PY_REQUIREMENTS": str(requirements),
         "MIA_USER": "mia-install-test",
+        "MIA_TTS_DATA_DIR": str(root / "var" / "lib" / "mia-tts" / "piper"),
     }
 
     def install(run_env):
@@ -312,6 +313,46 @@ def test_installed_units_outside_the_core_set_are_refreshed_not_enabled(pi):
     assert (pi.systemd / STALE_UNIT).read_bytes() == repo_unit.read_bytes()
     assert not (pi.systemd / NOT_INSTALLED_UNIT).exists()
     assert STALE_UNIT not in "".join(line for line in pi.calls.splitlines(True) if line.startswith("systemctl enable"))
+
+
+def test_every_installed_code_tree_is_root_owned_and_not_group_or_world_writable(pi):
+    """Root-run services import these paths; the checkout owner's UID/GID must never survive the copy."""
+    text = INSTALL_SCRIPT.read_text()
+    assert "INSTALL_PATHS=(" in text
+    block = text.split("INSTALL_PATHS=(", 1)[1].split(")", 1)[0]
+    paths = [line.strip() for line in block.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert paths
+    for path in paths:
+        assert f"chown -R root:root {pi.install}/{path}" in pi.calls
+    assert "--no-preserve=ownership" in text
+    assert 'run_privileged chmod -R go-w "$INSTALL_DIR/$path"' in text
+
+
+def test_the_python_venv_is_root_owned_even_when_package_install_is_skipped(pi):
+    assert f"chown -R root:root {pi.venv}" in pi.calls
+    assert 'run_privileged chmod -R go-w "$VENV_DIR"' in INSTALL_SCRIPT.read_text()
+    assert pi.calls.index(f"chown -R root:root {pi.venv}") > pi.calls.index(
+        f"chown root:root {pi.install}"
+    )
+
+
+def test_root_run_tts_models_live_outside_the_service_users_writable_data(pi):
+    tts_dir = pi.install.parent.parent / "var" / "lib" / "mia-tts" / "piper"
+    parent = tts_dir.parent
+    assert f"chown root:root {parent}" in pi.calls
+    assert f"chown -R root:root {tts_dir}" in pi.calls
+    text = INSTALL_SCRIPT.read_text()
+    assert 'run_privileged chmod 755 "$tts_parent"' in text
+    assert 'run_privileged chmod -R go-w "$TTS_DATA_DIR"' in text
+    unit = (REPO_ROOT / "infra" / "systemd" / "mia-tts.service").read_text()
+    assert "Environment=PIPER_DATA_DIR=/var/lib/mia-tts/piper" in unit
+    assert "/opt/mia/data/piper" not in unit
+
+
+def test_install_refuses_to_execute_a_service_user_owned_source_checkout():
+    text = INSTALL_SCRIPT.read_text()
+    assert "Refusing to let root-run services execute code from a service-user-owned checkout" in text
+    assert "Deploy from a separate source checkout" in text
 
 
 def test_the_update_tool_directory_is_root_owned(pi):
