@@ -41,6 +41,7 @@ PY_REQUIREMENTS="${MIA_PY_REQUIREMENTS:-$PROJECT_ROOT/apps/rpi-backend/py-api/re
 SERVICE_USER="${MIA_USER:-mia}"
 USE_SUDO="${MIA_USE_SUDO:-auto}"
 VENV_DIR="$INSTALL_DIR/venv"
+TTS_DATA_DIR="${MIA_TTS_DATA_DIR:-/var/lib/mia-tts/piper}"
 
 # What the units and the code read under $INSTALL_DIR: api/main.py and the voice codec load
 # schemas/generated/python, the VAG and Citroen bridges run from orchestration/, mia-selftest runs infra/deploy/rpi.
@@ -155,6 +156,17 @@ install_code() {
     # Piper voices and other run-time data (mia-tts reads $INSTALL_DIR/data/piper).
     run_privileged mkdir -p "$INSTALL_DIR/data"
     run_privileged chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/data"
+
+    # Root-run TTS loads ONNX models. Keep them outside mia's writable data directory, including
+    # the parent directory, so mia cannot replace a trusted model directory with a symlink.
+    local tts_parent
+    tts_parent="$(dirname "$TTS_DATA_DIR")"
+    run_privileged mkdir -p "$tts_parent"
+    run_privileged chown root:root "$tts_parent"
+    run_privileged chmod 755 "$tts_parent"
+    run_privileged mkdir -p "$TTS_DATA_DIR"
+    run_privileged chown -R root:root "$TTS_DATA_DIR"
+    run_privileged chmod -R go-w "$TTS_DATA_DIR"
 }
 
 # The phone's SSH key may run only `sudo /opt/mia/bin/mia-apply-update` (ADR-0023). The target must not be
