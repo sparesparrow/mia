@@ -219,7 +219,10 @@ carry a 4-byte big-endian length before each message; datagram transports do not
 | WebSocket `/ws/voice` with `VOICE_CONSOLE_BACKEND=router` | implemented; relays envelopes to the port above and drives the machine in the voice router (default stays `sim` for now) |
 | WebSocket `/ws/audio` (ADR-0021) | implemented, off unless `VOICE_PHONE_MIC=1`, `X-API-Key` with `write` scope; text header `{"v":1,"fmt":"s16le","rate":16000,"ch":1,"frame_ms":30}`, answer `{"ok":true}` or close 1003, then binary frames of whole 960-byte multiples; one phone at a time (a new one closes the old with 1008) |
 | ZeroMQ PUSH (API) to PULL (`audio_capture`) on `127.0.0.1:5566` (`AUDIO_INGEST_PORT`) | implemented (REQ-VOICE-027); one 960-byte frame per message, high-water mark 8, dropped when full; `audio_capture` publishes the chosen source on `mia/audio/raw` (`AUDIO_SOURCE=auto\|usb\|phone`, `MIC_TAIL_SEC`) |
-| REST `GET`/`PUT /audio/settings` (REQ-VOICE-030) | implemented; `mic_transport`, `reply_output`, `effective` and `capabilities`; an unavailable choice is refused with 409 |
+| REST `GET`/`PUT /audio/settings` (REQ-VOICE-030, ADR-0031) | implemented; `mic_transport`, `reply_output`, `effective`, `capabilities`, `route` (`output` and `input`: kind, name, profile, address, ALSA name, spoken name), `devices` and `pairing`; Bluetooth microphone accepted while BlueALSA answers, phone speaker accepted (effective while the phone console is connected), Bluetooth to phone refused with 409 |
+| REST `GET /audio/bluetooth`, `POST /audio/bluetooth/pair`, `POST /audio/bluetooth/connect` (REQ-VOICE-047) | implemented; paired speakers and headsets and the last pairing; `pair` (optional `address`) starts one background pairing and answers 202 at once; `connect` (`address`) answers 409 `not_connected` when BlueZ could not connect |
+| File `voice-console.alive` in `MIA_RUNTIME_DIR` (ADR-0031) | implemented; touched by `mia-api` with every `/ws/voice` relay ping; younger than 5 s means a phone console can speak the replies |
+| Phrase keys `alert.*` and `hint.*` (ADR-0032) | implemented; said by the Pi's own `Notice` command, which never crosses the wire; a console sees them only as `Spoken` events with their words |
 | BLE, a real serial line | planned |
 
 The stream and UDP channels do not authenticate their peers: bind their listeners to loopback or a trusted link.

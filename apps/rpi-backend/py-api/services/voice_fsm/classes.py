@@ -34,6 +34,14 @@ ACTION_CLASSES: Dict[str, ActionClass] = {
     "feature list": ActionClass.READ,
     "turn lights on": ActionClass.COMFORT,
     "turn lights off": ActionClass.COMFORT,
+    # Where MIA is heard and what she hears (ADR-0031): asking is a reading, changing it is comfort
+    "which speaker is in use": ActionClass.READ,
+    "car status": ActionClass.READ,
+    "pair a bluetooth speaker": ActionClass.COMFORT,
+    "use the phone speaker": ActionClass.COMFORT,
+    "use the car speaker": ActionClass.COMFORT,
+    "use the bluetooth microphone": ActionClass.COMFORT,
+    "use the phone microphone": ActionClass.COMFORT,
     # Comfort
     "lights.on": ActionClass.COMFORT,
     "lights.off": ActionClass.COMFORT,

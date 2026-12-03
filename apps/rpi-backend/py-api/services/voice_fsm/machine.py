@@ -53,6 +53,7 @@ from .types import (
     Feedback,
     GoNow,
     IncomingMessage,
+    Notice,
     Intent,
     MuteMic,
     Part,
@@ -73,6 +74,7 @@ from .types import (
 # The oldest queued message is dropped when this many are waiting.
 MAX_QUEUED_MESSAGES = 20
 MAX_QUEUED_INTENTS = 3
+MAX_QUEUED_NOTICES = 4
 
 
 def _offered(wanted: str, offered: Tuple[str, ...], default: str) -> str:
@@ -142,6 +144,8 @@ class VoiceMachine:
 
         self._intents: Deque[Intent] = deque(maxlen=MAX_QUEUED_INTENTS)
         self._queue: Deque[IncomingMessage] = deque(maxlen=MAX_QUEUED_MESSAGES)
+        # Alerts that arrived while MIA was busy; the newest few, said once she is idle again.
+        self._notices: Deque[Notice] = deque(maxlen=MAX_QUEUED_NOTICES)
 
         self._handlers: Dict[type, Callable] = {
             Wake: self._on_wake,
@@ -156,6 +160,7 @@ class VoiceMachine:
             ExecutionDone: self._on_execution_done,
             SafetyWarning: self._on_warning,
             IncomingMessage: self._on_message,
+            Notice: self._on_notice,
             SetVerbosity: self._on_set_verbosity,
             SwitchPersona: self._on_switch_persona,
             SetLanguage: self._on_set_language,
@@ -230,6 +235,9 @@ class VoiceMachine:
             return
         if self._intents:
             self._process(self._intents.popleft().parts, out)
+        elif self._notices:
+            notice = self._notices.popleft()
+            self._say(notice.phrase, notice.params, out)
         elif self._queue and self.verbosity is not Verbosity.QUIET:
             self._announce_message(self._queue.popleft(), out)
 
@@ -543,6 +551,16 @@ class VoiceMachine:
             self._announce_message(cmd, out)
         else:
             self._queue.append(cmd)
+
+    def _on_notice(self, cmd: Notice, out: List[Effect]) -> None:
+        if cmd.hint:
+            if self._state is State.IDLE and self.verbosity is not Verbosity.QUIET:
+                self._say(cmd.phrase, cmd.params, out)
+            return
+        if self._state is State.IDLE:
+            self._say(cmd.phrase, cmd.params, out)
+        elif all(n.phrase != cmd.phrase for n in self._notices):  # the same alert twice is said once
+            self._notices.append(cmd)
 
     def _announce_message(self, msg: IncomingMessage, out: List[Effect]) -> None:
         if self.verbosity is Verbosity.CHATTY:

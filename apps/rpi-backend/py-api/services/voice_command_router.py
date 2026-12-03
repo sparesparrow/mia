@@ -25,6 +25,8 @@ import sys
 import json
 import time
 import signal
+import queue
+import threading
 import logging
 import re
 from datetime import datetime
@@ -113,7 +115,15 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
         {"rpm", "speed", "telemetry", "vehicle", "car"},
         {"coolant", "temperature"},
     ], {
-        "endpoint": "/telemetry",
+        "endpoint": "/telemetry/cycle1",
+        "method": "GET",
+        "params": {},
+        "response_template": "_format_telemetry",
+    }),
+    ("car status", [
+        {"car status", "vehicle status", "how is the car", "car battery", "car data", "status of the car"},
+    ], {
+        "endpoint": "/telemetry/cycle1",
         "method": "GET",
         "params": {},
         "response_template": "_format_telemetry",
@@ -132,7 +142,7 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
 
     # ── Features ───────────────────────────────────────────────────────
     ("feature list", [
-        {"features", "capabilities"},
+        {"features", "capabilities", "what can you do", "help"},
         {"what can you do", "help", "list"},
     ], {
         "endpoint": "/features",
@@ -160,6 +170,73 @@ ROUTES: List[Tuple[str, List[set], Dict[str, Any]]] = [
         "method": "PUT",
         "params": {"mode": "on", "brightness": 128},
         "response_template": "_format_led_on",
+    }),
+
+    # ── Audio routing (ADR-0031) ───────────────────────────────────────
+    # The phone routes come before the car ones: on a tie the first route wins.
+    ("which speaker is in use", [
+        {"which", "what", "where"},
+        {"speaker", "output", "microphone", "audio"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "GET",
+        "params": {},
+        "response_template": "_format_audio_route",
+    }),
+
+    ("pair a bluetooth speaker", [
+        {"pair", "pairing"},
+        {"speaker", "headset", "headphones", "bluetooth"},
+    ], {
+        "endpoint": "/audio/bluetooth/pair",
+        "method": "POST",
+        "params": {},
+        "response_template": "_format_bt_pair",
+        "timeout": 10.0,
+    }),
+
+    ("use the phone speaker", [
+        {"phone"},
+        {"speaker", "speak", "talk"},
+        {"use", "switch", "through"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"reply_output": "phone_speaker"},
+        "response_template": "_format_reply_output",
+    }),
+
+    ("use the car speaker", [
+        {"car", "bluetooth speaker", "local", "own speaker"},
+        {"speaker", "speakers"},
+        {"use", "switch", "back"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"reply_output": "pi_speaker"},
+        "response_template": "_format_reply_output",
+    }),
+
+    ("use the bluetooth microphone", [
+        {"bluetooth", "headset"},
+        {"microphone", "mic"},
+        {"use", "switch", "listen"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"mic_transport": "bluetooth"},
+        "response_template": "_format_mic",
+    }),
+
+    ("use the phone microphone", [
+        {"phone"},
+        {"microphone", "mic"},
+        {"use", "switch", "listen"},
+    ], {
+        "endpoint": "/audio/settings",
+        "method": "PUT",
+        "params": {"mic_transport": "wifi"},
+        "response_template": "_format_mic",
     }),
 ]
 
@@ -226,14 +303,31 @@ def _format_thermal(data: dict) -> str:
 
 
 def _format_telemetry(data: dict) -> str:
-    t = data.get("telemetry", {})
-    vehicle = t.get("vehicle", {})
-    if not vehicle:
-        return "No vehicle telemetry data available."
-    rpm = vehicle.get("engine_rpm") or vehicle.get("rpm", "unknown")
-    speed = vehicle.get("speed_kmh", "unknown")
-    coolant = vehicle.get("coolant_temp_c", "unknown")
-    return f"Engine at {rpm} RPM, speed {speed} kilometers per hour, coolant temperature {coolant} degrees."
+    """The canonical car envelope (``/telemetry/cycle1``, ADR-0009) in one sentence."""
+    if not data.get("available"):
+        return "I have no car data. Plug the diagnostic adapter in and switch the ignition on."
+    envelope = data.get("telemetry") or {}
+    signals = envelope.get("signals") or {}
+
+    def value(name):
+        v = (signals.get(name) or {}).get("value")
+        return None if isinstance(v, bool) or not isinstance(v, (int, float)) else v
+
+    said = []
+    battery, rpm, coolant = value("battery_voltage"), value("engine_rpm"), value("coolant_temp_c")
+    if battery is not None:
+        said.append(f"battery {battery:.1f} volts")
+    if rpm is not None:
+        said.append("engine off" if rpm == 0 else f"engine at {int(rpm)} RPM")
+    if coolant is not None:
+        said.append(f"coolant {int(coolant)} degrees")
+    if not said:
+        return "The car sends data, but no battery, engine or coolant reading yet."
+    text = ", ".join(said)
+    text = text[0].upper() + text[1:] + "."
+    if str(envelope.get("source", "")).lower().startswith("sim"):
+        text += " This is simulated data."
+    return text
 
 
 def _format_devices(data: dict) -> str:
@@ -261,6 +355,50 @@ def _format_led_on(data: dict) -> str:
     return f"Lights turned on at brightness {brightness}."
 
 
+def _spoken_output(data: dict) -> str:
+    return ((data.get("route") or {}).get("output") or {}).get("spoken") or "Pi speaker"
+
+
+def _spoken_mic(data: dict) -> str:
+    effective = (data.get("effective") or {}).get("mic_transport")
+    local = (data.get("route") or {}).get("input")
+    if effective == "bluetooth":
+        return "the Bluetooth microphone"
+    if local:
+        return "the phone microphone when it streams, otherwise the USB microphone"
+    return "the phone microphone"
+
+
+def _format_audio_route(data: dict) -> str:
+    return f"I'm speaking through the {_spoken_output(data)}, and listening to {_spoken_mic(data)}."
+
+
+def _format_bt_pair(data: dict) -> str:
+    state = (data.get("pairing") or {}).get("state")
+    if state in ("searching", "pairing"):
+        return "Looking for a speaker or headset in pairing mode. I'll say when it's connected."
+    return "A pairing is already running. I'll say when it's done."
+
+
+def _format_reply_output(data: dict) -> str:
+    chosen = data.get("reply_output")
+    effective = (data.get("effective") or {}).get("reply_output")
+    if chosen == "phone_speaker" and effective != "phone_speaker":
+        return (
+            "Okay. The phone speaks my replies while the MIA app's voice screen is open. "
+            f"Until then I use the {_spoken_output(data)}."
+        )
+    return f"Okay, using the {_spoken_output(data)}."
+
+
+def _format_mic(data: dict) -> str:
+    chosen = data.get("mic_transport")
+    effective = (data.get("effective") or {}).get("mic_transport")
+    if chosen == "bluetooth" and effective != "bluetooth":
+        return "Okay. No Bluetooth microphone is connected yet. I'll switch to it when one connects."
+    return f"Okay, listening to {_spoken_mic(data)}."
+
+
 # ── Formatter Lookup ─────────────────────────────────────────────────────
 FORMATTERS = {
     "_format_status": _format_status,
@@ -270,17 +408,28 @@ FORMATTERS = {
     "_format_features": _format_features,
     "_format_led_off": _format_led_off,
     "_format_led_on": _format_led_on,
+    "_format_audio_route": _format_audio_route,
+    "_format_bt_pair": _format_bt_pair,
+    "_format_reply_output": _format_reply_output,
+    "_format_mic": _format_mic,
 }
 
 
 # ── API Client ────────────────────────────────────────────────────────────
 
-def call_api(endpoint: str, method: str = "GET", params: dict = None) -> Optional[dict]:
+def api_headers() -> Dict[str, str]:
+    """The Pi's own API key from ``/etc/mia/environment``: with auth on, every route but /health needs it."""
+    key = os.environ.get("MIA_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
+
+
+def call_api(endpoint: str, method: str = "GET", params: dict = None, timeout: float = 5.0) -> Optional[dict]:
     """Call the FastAPI endpoint and return the JSON response."""
     url = f"{API_BASE_URL}{endpoint}"
+    headers = api_headers()
     try:
         if HTTP_AVAILABLE:
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=timeout, headers=headers) as client:
                 if method == "GET":
                     r = client.get(url)
                 elif method == "PUT":
@@ -294,12 +443,12 @@ def call_api(endpoint: str, method: str = "GET", params: dict = None) -> Optiona
         else:
             import urllib.request
             import urllib.error
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers)
             if method in ("PUT", "POST") and params:
                 req.data = json.dumps(params).encode()
                 req.add_header("Content-Type", "application/json")
                 req.method = method
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read())
     except Exception as e:
         logger.error(f"API call failed: {method} {url} — {e}")
@@ -313,7 +462,8 @@ def _execute_action(action: Dict[str, Any]) -> str:
     api_result = call_api(
         action["endpoint"],
         action["method"],
-        action.get("params")
+        action.get("params"),
+        timeout=float(action.get("timeout", 5.0)),
     )
     if api_result is None:
         return "Sorry, I couldn't reach the system right now."
@@ -353,6 +503,38 @@ def _publish_response(
         json.dumps(event).encode()
     ])
     logger.info(f"Response: '{text[:80]}'")
+
+
+def _start_alerts(notices) -> None:
+    """Start the thread that watches the Pi, its audio and the car link and queues what MIA should say."""
+    try:
+        from services import voice_alerts
+        from services.audio_route import AudioRouter, console_alive
+    except ImportError as exc:
+        logger.error(f"Voice alerts unavailable: {exc}")
+        return
+    audio = AudioRouter()
+
+    def emit(command) -> None:
+        try:
+            notices.put_nowait(command)
+        except queue.Full:
+            logger.warning("voice alert dropped, queue full: %s", getattr(command, "phrase", command))
+
+    thread = threading.Thread(
+        target=voice_alerts.run,
+        kwargs={
+            "emit": emit,
+            "collect": lambda: voice_alerts.collect_facts(
+                audio, lambda: call_api("/telemetry/cycle1", "GET", {}, timeout=3.0), console_alive
+            ),
+            "running": lambda: running,
+        },
+        name="voice-alerts",
+        daemon=True,
+    )
+    thread.start()
+    logger.info("Voice alerts and hints on")
 
 
 def main_fsm():
@@ -451,9 +633,16 @@ def main_fsm():
     if hub is not None:
         poller.register(hub.socket, zmq.POLLIN)
 
+    # Alerts and hints (ADR-0032): read in a thread, said by the machine in this loop.
+    notices: "queue.Queue" = queue.Queue(maxsize=32)
+    if os.environ.get("VOICE_ALERTS", "1") != "0":
+        _start_alerts(notices)
+
     try:
         while running:
             ready = dict(poller.poll(100))
+            while not notices.empty():
+                bridge.submit(notices.get_nowait())
             if wakes in ready:
                 wakes.recv_multipart()
                 bridge.on_wake()

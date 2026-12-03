@@ -51,6 +51,8 @@ class VoiceConsoleClient(
     private val sessionId: String = "console-" + java.util.UUID.randomUUID().toString().take(8),
     private val now: () -> Long = System::currentTimeMillis,
     private val reconnectDelaysMs: List<Long> = Backoff.exponential(baseMs = 1000, maxMs = 15000, attempts = 6),
+    /** Every event from the machine, after it was folded into [state]; the phone speaker listens here. */
+    private val onEvent: (ConsoleEvent) -> Unit = {},
 ) {
     private val lock = Any()
     private val _state = MutableStateFlow(VoiceConsoleState())
@@ -181,6 +183,7 @@ class VoiceConsoleClient(
             try {
                 val event = VoiceWire.decodeEvent(envelope.payload)
                 _state.update { it.reduce(event, now()) }
+                onEvent(event)
             } catch (e: VoiceWireException) {
                 _state.update { it.logged(LogLine(LogKind.ERROR, "bad event: ${e.message}", now())) }
             }

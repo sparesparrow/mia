@@ -363,20 +363,142 @@ requirements:
   not_proven: No phone and no Pi have exercised the merged flow together. Unit tests verify feature-off, auth, format, size, queue and source-selection behavior; CI verifies the API and capture changes compile. The ZeroMQ hop from the API to audio_capture is tested only up to the push; the capture service's PULL side runs only in its own thread on the Pi. Latency, jitter and echo (the phone hears the Pi's speaker) are unmeasured and MIC_TAIL_SEC is a guess. The mic open/muted text frames to the phone are not sent. Audio crosses the car Wi-Fi in clear text (ADR-0016).
 - id: REQ-VOICE-030
   title: Audio routing settings owned by the Pi
-  statement: The Pi shall store where the microphone comes from and where replies are heard, report what it can really do, and refuse a choice it cannot serve.
+  statement: The Pi shall store where the microphone comes from and where replies are heard, report what it can really do and what it uses right now, and refuse a choice it cannot serve.
   evidence: implemented_and_ci_tested
   acceptance:
-  - GET /audio/settings returns the stored choice, the effective choice and a capabilities map
-  - Bluetooth microphone, Bluetooth to phone and phone speaker are reported unavailable and a request for them is refused with 409 and not stored
+  - GET /audio/settings returns the stored choice, the effective choice, a capabilities map, the current output and input route and the devices found
+  - The Bluetooth microphone is accepted only while BlueALSA answers and is effective only while a Bluetooth microphone is connected; the phone speaker is accepted and is effective only while the phone's voice console is connected; Bluetooth to phone stays refused with 409 and is not stored
   - The choice is kept in audio_settings.json in MIA_STATE_DIR and a damaged file gives the defaults
   - The voice settings file is never rewritten by this endpoint
   implemented_in:
   - apps/rpi-backend/py-api/api/routers/audio_settings.py
+  - apps/rpi-backend/py-api/services/audio_route.py
   - apps/rpi-backend/py-api/api/main.py
   decisions:
+  - ADR-0031
   - ADR-0021
   - ADR-0019
-  not_proven: Only Wi-Fi microphone and Pi speaker exist. No Bluetooth audio path was built or tried on the Pi, which has BlueZ 5.82 but no bluealsa, PipeWire or PulseAudio; the availability probe (daemon binary or socket) was not run on a Pi, and nothing routes replies to the phone.
+  not_proven: The report was checked against the real Pi's headphone jack only; no Bluetooth speaker or headset, USB card or phone console has been connected to it yet.
+- id: REQ-VOICE-045
+  title: Replies play on a speaker that is really there
+  statement: The Pi shall play every reply on the best output connected at that moment (a Bluetooth speaker, then a USB sound card, then the headphone jack, or the phone when the driver chose the phone speaker and its console is connected) and shall replay the same utterance on the next output when one fails.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The output is chosen per utterance from aplay -l, bluealsa-cli list-pcms and bluetoothctl, in AUDIO_OUTPUT_ORDER (default bluetooth, usb, jack, hdmi); AUDIO_OUTPUT_DEVICE still wins
+  - A Bluetooth speaker plays in A2DP unless its own microphone is in use, then in its call profile
+  - When playback fails the device is excluded and the same synthesized audio plays on the next output, up to three tries
+  - With the phone speaker effective the Pi plays nothing and keeps the speaking events apart by the real duration of the speech
+  - With no output at all the utterance is logged as unspoken and the speaking events still end it
+  implemented_in:
+  - apps/rpi-backend/py-api/services/audio_route.py
+  - apps/rpi-backend/py-api/services/tts_service.py
+  - apps/rpi-backend/py-api/api/voice_relay.py
+  - infra/systemd/mia-api.service
+  decisions:
+  - ADR-0031
+  not_proven: Only the headphone jack exists on the car Pi today. Playback to a Bluetooth speaker through BlueALSA, the fall back when it walks out of range, a USB sound card and the phone speaker path have not been heard on the Pi; the bluealsa-cli PCM path format is taken from BlueALSA 4.3 and was not seen with a device connected.
+- id: REQ-VOICE-046
+  title: The microphone follows devices that come and go
+  statement: The Pi shall record from the local microphone the policy picks (a USB microphone, or a Bluetooth headset or speakerphone when the driver chose Bluetooth), switch when that choice changes, and keep publishing 30 ms frames without one.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - A Bluetooth microphone is opened only with mic_transport bluetooth; otherwise the phone is preferred and a USB microphone is the local fallback
+  - Without a device the loop publishes a frame every 30 ms (silence or the phone's) and asks again every 5 s
+  - A device that stops delivering for a second, ends or cannot be opened is closed and the loop falls back to silence without stopping
+  - While recording the choice is asked again every 5 s and a different answer switches devices
+  implemented_in:
+  - apps/rpi-backend/py-api/services/capture_supervisor.py
+  - apps/rpi-backend/py-api/services/audio_capture.py
+  - apps/rpi-backend/py-api/services/audio_route.py
+  decisions:
+  - ADR-0031
+  - ADR-0021
+  not_proven: No microphone is attached to the car Pi. Recording through arecord from a USB card or from a BlueALSA SCO PCM, the switch timing and speech recognition quality over a call profile have not been tried on the Pi.
+- id: REQ-VOICE-047
+  title: Bluetooth speakers and headsets are paired on request and kept connected
+  statement: The Pi shall pair, trust and connect the nearest speaker or headset in pairing mode when asked, never take a phone for a speaker, and keep reconnecting paired, trusted audio devices.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - BlueALSA runs with A2DP source and HFP and HSP audio gateway only, so the Pi is never a sink for a phone
+  - POST /audio/bluetooth/pair starts one background pairing and returns at once; the strongest unpaired device offering Audio Sink, Handsfree or Headset is paired with the Just Works agent, trusted and connected; an address is validated
+  - A device that offers only gateway or source roles is never paired as a speaker
+  - mia-bt-audio powers the adapter on and connects paired, trusted audio devices every 20 s, backing off a device that fails from 20 s doubling to 5 minutes
+  implemented_in:
+  - apps/rpi-backend/py-api/services/bt_audio.py
+  - apps/rpi-backend/py-api/api/routers/audio_settings.py
+  - infra/systemd/mia-bt-audio.service
+  - infra/deploy/rpi/bluealsa/10-mia.conf
+  - tools/scripts/deploy-mia-rpi.sh
+  decisions:
+  - ADR-0031
+  not_proven: BlueALSA was installed and its profiles checked on the car Pi (A2DP source, HFP-AG with mSBC, HSP-AG), and bluetoothctl output was read from a real scan, but no speaker or headset has been paired or reconnected yet.
+- id: REQ-VOICE-048
+  title: Voice commands for where MIA is heard
+  statement: The driver shall be able to ask which speaker and microphone are in use, pair a Bluetooth speaker, and switch between the phone and the car speaker or microphone by voice.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - '"which speaker", "pair speaker", "use the phone speaker", "use the car speaker", "use the Bluetooth microphone" and "use the phone microphone" reach their routes'
+  - Asking is a reading; pairing and switching are comfort actions that go through the cancel window
+  - The router sends the Pi's own API key, so its API calls are not refused when authentication is on
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  - apps/rpi-backend/py-api/services/voice_fsm/classes.py
+  decisions:
+  - ADR-0031
+  not_proven: The commands were matched in tests, not spoken in the car; English recognition only (#179).
+- id: REQ-VOICE-049
+  title: MIA says when the Pi, her speaker or the car link needs the driver
+  statement: The Pi shall tell the driver, unasked and once per problem with a repeat while it lasts, when it runs hot, lacks power or storage, when a Bluetooth speaker connects or is lost, and when the car's data stops or comes back, and shall speak the car warnings itself while no phone console is connected.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The Pi at 80 degrees or more is said, repeated every 10 minutes while above 72, and its cooling down is said; under-voltage now (vcgencmd bit 0) every 10 minutes; under 500 MB free every hour until above 800 MB
+  - A change of output is believed when seen on two looks in a row (10 s apart); a Bluetooth speaker connecting is named, one lost is named with the output now used
+  - Car data lost is said after two looks without fresh real data, only if it was there before, and its return is said
+  - Coolant above 105 degrees, battery below 11.5 or above 14.8 volts and engine speed above 6000 rpm raise the shared warning fragments, each with a clear level and repeated every 5 minutes, only with the ignition not off, only from real car data, and only while no phone console is connected
+  - Alerts are not warnings; said when MIA is idle, kept while she is busy (the same one once), said in quiet mode too, before waiting messages
+  - A source that cannot be read gives no alert; a failing look never stops the loop; VOICE_ALERTS=0 turns it off
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_alerts.py
+  - apps/rpi-backend/py-api/services/voice_fsm/machine.py
+  - apps/rpi-backend/py-api/services/voice_fsm/types.py
+  - apps/rpi-backend/py-api/services/voice_fsm/phrases.py
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  decisions:
+  - ADR-0032
+  - ADR-0031
+  not_proven: The engine and the machine are tested; the collector ran only in tests. Nothing was heard on the car Pi, the thermal and vcgencmd readings were not checked there under load, and no real OBD source exists yet (the OBD worker is not on the car), so the car link and car warnings from the Pi are untried.
+- id: REQ-VOICE-050
+  title: Hints help the driver set MIA up and use her, without nagging
+  statement: The Pi shall say where MIA is heard when she is ready and, once each, how to add a Bluetooth speaker, use the phone as the microphone and connect the car, and shall offer a few feature tips only while the car stands still.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - Ready names the output in use (the Bluetooth speaker by name)
+  - After a minute on the jack or HDMI the pairing hint; after 90 s without a local microphone or a phone console the phone microphone hint; after two minutes without car data the adapter hint; each once per start, at least 45 s apart
+  - Feature tips (car status, which speaker, quiet mode) only while real car data shows the ignition off or the engine stopped, the first after 5 minutes, then 30 minutes apart, each once
+  - A hint is said only when MIA is idle and not in quiet mode and is dropped otherwise; VOICE_HINTS=0 turns hints off and keeps alerts
+  - Every alert and hint has English and Czech wording and renders in every persona
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_alerts.py
+  - apps/rpi-backend/py-api/services/voice_fsm/machine.py
+  - apps/rpi-backend/py-api/services/voice_fsm/phrases.py
+  decisions:
+  - ADR-0032
+  not_proven: Not heard in the car. The timings are guesses to be tuned on the first rides; tips never come without OBD data, which the car Pi does not have yet.
+- id: REQ-VOICE-051
+  title: The driver can ask how the car is
+  statement: Asking for the car status or the engine shall answer from the canonical car envelope with the battery, engine and coolant readings, say when the data is simulated, and say how to connect the car when there is none.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - '"car status", "how is the car" and "car battery" reach a reading route; "engine rpm" still reaches the engine route; both read GET /telemetry/cycle1'
+  - The answer names the battery in volts with one decimal, the engine speed or "engine off" and the coolant in degrees, and adds that the data is simulated when its source is
+  - '"what can you do" reaches the feature list, not the device list'
+  implemented_in:
+  - apps/rpi-backend/py-api/services/voice_command_router.py
+  - apps/rpi-backend/py-api/services/voice_fsm/classes.py
+  decisions:
+  - ADR-0009
+  - ADR-0032
+  not_proven: Matched and formatted in tests only; the car Pi has no OBD source yet.
 - id: REQ-VOICE-028
   title: Voice scenario harness
   statement: A scenario file shall describe a stimulus and the ordered events the voice pipeline must produce, and one runner shall check the same file against every layer that can run it.
