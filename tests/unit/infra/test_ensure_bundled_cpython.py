@@ -17,34 +17,39 @@ def _run(tmp_path: Path, *, fail_read: bool = False):
     install = tmp_path / "opt" / "mia" / "rpi"
     (install / "bin").mkdir(parents=True, exist_ok=True)
     python = install / "bin" / "python3"
-    if not python.exists():\n        python.symlink_to(sys.executable)
+    if not python.exists():
+        python.symlink_to(sys.executable)
+
     env_file = tmp_path / "etc" / "mia" / "environment"
-    env_file.parent.mkdir(parents=True)
-    env_file.write_text(
-        "MIA_API_KEY=secret-test-key\\n"
-        "MIA_VEHICLE_VIN=WVWZZZ1JZXW000001\\n"
-        "MIA_VEHICLE_MODEL=Audi A4 Cabriolet 8H\\n"
-        "CUSTOM_SETTING=keep-me\\n"
-        "PYTHONHOME=/old/python\\n"
-        "PATH=/old/bin\\n"
-        "MIA_INSTALL_DIR=/old/install\\n"
-        "MIA_PYTHON=/old/python/bin/python\\n"
-        "MIA_PYTHON_VERSION=0.0.0\\n"
-    )
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    if not env_file.exists():
+        env_file.write_text(
+            "MIA_API_KEY=secret-test-key\n"
+            "MIA_VEHICLE_VIN=WVWZZZ1JZXW000001\n"
+            "MIA_VEHICLE_MODEL=Audi A4 Cabriolet 8H\n"
+            "CUSTOM_SETTING=keep-me\n"
+            "PYTHONHOME=/old/python\n"
+            "PATH=/old/bin\n"
+            "MIA_INSTALL_DIR=/old/install\n"
+            "MIA_PYTHON=/old/python/bin/python\n"
+            "MIA_PYTHON_VERSION=0.0.0\n"
+        )
+
     wrapper = tmp_path / "usr" / "local" / "bin" / "mia-python"
     systemd = tmp_path / "systemd"
-    systemd.mkdir()
+    systemd.mkdir(exist_ok=True)
     run_path = os.environ.get("PATH", "")
     if fail_read:
         shim_dir = tmp_path / "shim"
-        shim_dir.mkdir()
+        shim_dir.mkdir(exist_ok=True)
         cat = shim_dir / "cat"
         cat.write_text(
-            f'#!/bin/bash\\nif [[ "$1" == "{env_file}" ]]; then echo "permission denied" >&2; exit 1; fi\\n'
-            'exec /bin/cat "$@"\\n'
+            f'#!/bin/bash\nif [[ "$1" == "{env_file}" ]]; then echo "permission denied" >&2; exit 1; fi\n'
+            'exec /bin/cat "$@"\n'
         )
         cat.chmod(0o755)
         run_path = f"{shim_dir}:{run_path}"
+
     run_env = {
         "PATH": run_path,
         "MIA_USE_SUDO": "0",
