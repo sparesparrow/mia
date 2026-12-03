@@ -72,17 +72,40 @@ done < <(g diff --name-only --no-renames -z HEAD)
 # Untracked and ignored files the target commit would write over: those the target adds relative to HEAD. The set is
 # read once, so an ignored directory full of run-time data costs one lookup per file, not one git call.
 declare -A target_adds=()
+declare -A target_add_parents=()
 while IFS= read -r -d '' path; do
     target_adds["$path"]=1
+    parent="$path"
+    while [[ "$parent" == */* ]]; do
+        parent="${parent%/*}"
+        target_add_parents["$parent"]=1
+    done
 done < <(g diff --name-only --no-renames --diff-filter=A -z HEAD "$TARGET")
 while IFS= read -r -d '' path; do
-    [[ -n "${target_adds[$path]+set}" ]] || continue
-    blob="$(target_blob "$path")"
-    if [[ "$(local_blob "$path")" == "$blob" ]]; then
-        same_untracked+=("$path")
-    else
-        conflicts+=("$path")
+    if [[ -n "${target_adds[$path]+set}" ]]; then
+        blob="$(target_blob "$path")"
+        if [[ "$(local_blob "$path")" == "$blob" ]]; then
+            same_untracked+=("$path")
+        else
+            conflicts+=("$path")
+        fi
+        continue
     fi
+
+    # A target addition can collide with an ignored file that is one of its parent directories,
+    # or with untracked data below a path that becomes a file in the target commit.
+    if [[ -n "${target_add_parents[$path]+set}" ]]; then
+        conflicts+=("$path")
+        continue
+    fi
+    parent="$path"
+    while [[ "$parent" == */* ]]; do
+        parent="${parent%/*}"
+        if [[ -n "${target_adds[$parent]+set}" ]]; then
+            conflicts+=("$path")
+            break
+        fi
+    done
 done < <(g ls-files --others -z)
 
 if [[ ${#conflicts[@]} -gt 0 ]]; then
