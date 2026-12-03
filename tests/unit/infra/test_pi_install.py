@@ -314,6 +314,33 @@ def test_installed_units_outside_the_core_set_are_refreshed_not_enabled(pi):
     assert STALE_UNIT not in "".join(line for line in pi.calls.splitlines(True) if line.startswith("systemctl enable"))
 
 
+def test_every_installed_code_tree_is_root_owned_and_not_group_or_world_writable(pi):
+    """Root-run services import these paths; the checkout owner's UID/GID must never survive the copy."""
+    text = INSTALL_SCRIPT.read_text()
+    match = re.search(r"INSTALL_PATHS=\\(\\(.*?\\)\\)", text, re.DOTALL)
+    assert match, "the install code paths must remain explicit"
+    paths = re.findall(r"^\\s+([A-Za-z0-9_./-]+)$", match.group(1), re.MULTILINE)
+    assert paths
+    for path in paths:
+        assert f"chown -R root:root {pi.install}/{path}" in pi.calls
+    assert "--no-preserve=ownership" in text
+    assert f"chmod -R go-w {pi.install}/apps/rpi-backend/py-api" in pi.calls
+
+
+def test_the_python_venv_is_root_owned_even_when_package_install_is_skipped(pi):
+    assert f"chown -R root:root {pi.venv}" in pi.calls
+    assert f"chmod -R go-w {pi.venv}" in pi.calls
+    assert pi.calls.index(f"chown -R root:root {pi.venv}") > pi.calls.index(
+        f"chown root:root {pi.install}"
+    )
+
+
+def test_install_refuses_to_execute_a_service_user_owned_source_checkout():
+    text = INSTALL_SCRIPT.read_text()
+    assert "Refusing to let root-run services execute code from a service-user-owned checkout" in text
+    assert "Deploy from a separate source checkout" in text
+
+
 def test_the_update_tool_directory_is_root_owned(pi):
     """ADR-0023: whoever can write bin/ can replace the tool the phone's sudo rule runs as root."""
     assert f"chown root:root {pi.install}/bin" in pi.calls
