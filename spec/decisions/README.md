@@ -38,6 +38,7 @@ beyond their status line.
 | [0030](0030-mia-product-mark-and-suzmatra-maker-mark.md) | MIA is the product mark in every header and footer; SUZMATRA is the maker's mark; the homepage is black and gold | Accepted |
 | [0031](0031-audio-routing-bluetooth-usb-jack-and-phone.md) | MIA is heard on the best speaker there is (Bluetooth via BlueALSA, USB, jack, or the phone) and hears the microphone the driver chose | Accepted |
 | [0032](0032-voice-alerts-and-driver-hints.md) | MIA speaks unasked only for alerts (Pi, speaker, car link) and setup hints; the Pi warns from car data while no phone is connected | Proposed |
+| [0033](0033-schema-versioning-and-evolution.md) | Version protocols at the envelope boundary; evolve FlatBuffers additively against frozen baselines | Accepted |
 
 ## Template
 
