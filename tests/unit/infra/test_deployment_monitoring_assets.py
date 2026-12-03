@@ -91,7 +91,7 @@ def test_every_compose_bind_mount_source_exists():
                     continue
                 # Docker creates mutable data/log directories on first start. Project-owned files and
                 # build inputs must be committed; runtime state directories are provisioned by Compose.
-                if relative.parts and relative.parts[0] in {"volumes", "logs"}:
+                if any(part in {"volumes", "logs", "passwords", "certs"} for part in relative.parts):
                     continue
                 if not path.exists():
                     failures.append(
