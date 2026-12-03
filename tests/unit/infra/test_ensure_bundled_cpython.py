@@ -15,9 +15,9 @@ SCRIPT = Path(__file__).resolve().parents[3] / "tools" / "scripts" / "ensure-bun
 
 def _run(tmp_path: Path, *, fail_read: bool = False):
     install = tmp_path / "opt" / "mia" / "rpi"
-    (install / "bin").mkdir(parents=True)
+    (install / "bin").mkdir(parents=True, exist_ok=True)
     python = install / "bin" / "python3"
-    python.symlink_to(sys.executable)
+    if not python.exists():\n        python.symlink_to(sys.executable)
     env_file = tmp_path / "etc" / "mia" / "environment"
     env_file.parent.mkdir(parents=True)
     env_file.write_text(
