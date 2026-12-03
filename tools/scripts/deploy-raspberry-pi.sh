@@ -153,7 +153,7 @@ install_code() {
             run_privileged chmod go-w "$INSTALL_DIR/.mcp.json"
         fi
     fi
-    # Piper voices and other run-time data (mia-tts reads $INSTALL_DIR/data/piper).
+    # Mutable application data remains owned by the service user; privileged TTS assets live separately below /var/lib.
     run_privileged mkdir -p "$INSTALL_DIR/data"
     run_privileged chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/data"
 
@@ -207,6 +207,10 @@ install_python_packages() {
 secure_python_runtime() {
     # The venv is executable code too. This also repairs an older venv that was created while /opt/mia
     # was service-user-owned, and runs with --skip-packages as well.
+    if [[ ! -d "$VENV_DIR" ]]; then
+        echo "Python venv is missing at $VENV_DIR; rerun without --skip-packages to create it." >&2
+        exit 1
+    fi
     run_privileged chown -R root:root "$VENV_DIR"
     run_privileged chmod -R go-w "$VENV_DIR"
 }
