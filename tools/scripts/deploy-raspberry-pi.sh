@@ -127,7 +127,9 @@ install_code() {
     local path
     run_privileged mkdir -p "$INSTALL_DIR"
     if [[ "$(cd "$PROJECT_ROOT" && pwd -P)" == "$(cd "$INSTALL_DIR" && pwd -P)" ]]; then
-        echo "The checkout is $INSTALL_DIR; nothing to copy."
+        echo "The checkout is also $INSTALL_DIR. Refusing to let root-run services execute code from a service-user-owned checkout." >&2
+        echo "Deploy from a separate source checkout so the installed runtime can be root-owned (ADR-0023)." >&2
+        exit 1
     else
         # The install directory itself is root's: an earlier `chown -R mia /opt/mia` left it to the service user, who
         # could then rename bin/ and put a bin/mia-apply-update of their own in its place (ADR-0023).
@@ -136,12 +138,18 @@ install_code() {
         echo "Copying the code to $INSTALL_DIR..."
         for path in "${INSTALL_PATHS[@]}"; do
             run_privileged mkdir -p "$INSTALL_DIR/$path"
-            run_privileged cp -a "$PROJECT_ROOT/$path/." "$INSTALL_DIR/$path/"
+            # Preserve modes and symlinks, but never preserve the checkout owner's UID/GID.
+            run_privileged cp -a --no-preserve=ownership "$PROJECT_ROOT/$path/." "$INSTALL_DIR/$path/"
+            # Root-run services must not import code writable by the unprivileged service account.
+            run_privileged chown -R root:root "$INSTALL_DIR/$path"
+            run_privileged chmod -R go-w "$INSTALL_DIR/$path"
         done
         # The MCP server config (mcp-prompts) that the Claude agents under
         # .claude/agents rely on when `claude` runs from $INSTALL_DIR.
         if [[ -f "$PROJECT_ROOT/.mcp.json" ]]; then
             run_privileged cp "$PROJECT_ROOT/.mcp.json" "$INSTALL_DIR/.mcp.json"
+            run_privileged chown root:root "$INSTALL_DIR/.mcp.json"
+            run_privileged chmod go-w "$INSTALL_DIR/.mcp.json"
         fi
     fi
     # Piper voices and other run-time data (mia-tts reads $INSTALL_DIR/data/piper).
@@ -182,6 +190,13 @@ install_python_packages() {
     fi
     echo "Installing $PY_REQUIREMENTS into $VENV_DIR..."
     run_privileged "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check -r "$PY_REQUIREMENTS"
+}
+
+secure_python_runtime() {
+    # The venv is executable code too. This also repairs an older venv that was created while /opt/mia
+    # was service-user-owned, and runs with --skip-packages as well.
+    run_privileged chown -R root:root "$VENV_DIR"
+    run_privileged chmod -R go-w "$VENV_DIR"
 }
 
 point_units_at_venv() {
@@ -293,6 +308,7 @@ install_update_tool
 if [[ "$SKIP_PACKAGES" -eq 0 ]]; then
     install_python_packages
 fi
+secure_python_runtime
 point_units_at_venv
 install_units
 update_claude_tooling
