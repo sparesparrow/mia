@@ -140,7 +140,7 @@ jobs:
           # vehicle_telemetry.fbs is the source of the table included by both mia.fbs
           # and the CTEL wire wrapper. Compare against the frozen pre-ID snapshot:
           # explicit IDs must preserve the existing implicit field positions.
-          flatc --conform schemas/baseline/vehicle_telemetry.fbs -- schemas/vehicle_telemetry.fbs
+          flatc --conform schemas/baseline/vehicle_telemetry.fbs --raw-binary -- schemas/vehicle_telemetry.fbs
       - name: Validate schemas compile
         run: |
           mkdir -p /tmp/fb-validate
