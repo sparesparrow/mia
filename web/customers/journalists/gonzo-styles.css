@@ -1175,6 +1175,17 @@ button.crew-card:focus-visible {
     box-shadow: var(--glow-hell);
 }
 
+.crew-note a {
+    color: var(--accent-hell);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.crew-note a:focus-visible {
+    outline: 2px solid var(--secondary-chaos);
+    outline-offset: 3px;
+}
+
 .crew-note {
     max-width: 700px;
     margin: 0 auto;

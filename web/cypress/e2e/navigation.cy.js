@@ -32,7 +32,8 @@ describe('Navigation', () => {
         cy.get('a[hreflang="en"]').first().click();
         cy.location('pathname').should('eq', '/en/');
         cy.get('html').should('have.attr', 'lang', 'en');
-        cy.get('#crew-widget elevenlabs-convai').should('have.length', 1);
+        cy.get('#crew-widget elevenlabs-convai').should('not.exist');
+        cy.get('#crew-consent').should('exist').and('not.be.checked');
         cy.get('a[hreflang="cs"]').first().click();
         cy.location('pathname').should('eq', '/');
         cy.get('html').should('have.attr', 'lang', 'cs');
