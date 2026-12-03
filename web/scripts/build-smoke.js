@@ -220,11 +220,14 @@ for (const [file, home] of HOMEPAGES) {
     const ids = guides.map((g) => (home.match(new RegExp(`${g}:\\s*'(agent_[a-z0-9]+)'`)) || [])[1]);
     check(ids.every(Boolean) && new Set(ids).size === guides.length,
         `${file} maps every voice guide to a distinct agent ID`);
-    check((home.match(/id="crew-widget"/g) || []).length === 1, `${file} has one widget mount point`);
-    check(home.includes('https://unpkg.com/@elevenlabs/convai-widget-embed'),
-        `${file} loads the widget embed script`);
-    check(/ElevenLabs/.test(home) && home.includes('class="crew-note"'),
-        `${file} says the guides run through ElevenLabs`);
+    check((home.match(/id="crew-widget"/g) || []).length === 1, `${file} has one empty widget mount point`);
+    check(!home.includes('<elevenlabs-convai') &&
+        !home.includes('<script src="https://unpkg.com/@elevenlabs/convai-widget-embed'),
+        `${file} does not mount the widget or load ElevenLabs on initial page load`);
+    check(home.includes('https://unpkg.com/@elevenlabs/convai-widget-embed@0.28.0')
+        && home.includes("scriptState === 'loaded'"), `${file} loads an exact widget version only on demand`);
+    check(home.includes('id="crew-consent"') && home.includes('aria-describedby="crew-disclosure"')
+        && home.includes('class="crew-note"'), `${file} shows an accessible consent gate and retention disclosure`);
 }
 
 // 9. Homepage structure, lazy images, robots.txt and sitemap.xml (REQ-WEB-004).
@@ -271,7 +274,8 @@ for (const [file, home] of HOMEPAGES) {
     check(Boolean(all['Referrer-Policy']), 'vercel.json sets a Referrer-Policy');
     check(all['X-Frame-Options'] === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(all['Content-Security-Policy'] || ''),
         'vercel.json forbids framing by other sites');
-    check(!/microphone/.test(all['Permissions-Policy'] || ''), 'vercel.json leaves the microphone to the voice guides');
+    check(all['Permissions-Policy'] === 'camera=(), geolocation=(), microphone=(self), payment=(), usb=()',
+        'vercel.json permits microphone access only from the site origin');
     const reportOnly = headersFor('/((?!docs/).*)')['Content-Security-Policy-Report-Only'] || '';
     const listHtml = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory()
         ? listHtml(path.join(dir, e.name))

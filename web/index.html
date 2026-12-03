@@ -291,10 +291,15 @@
                 </button>
             </div>
 
-            <p class="crew-note">
-                Průvodce najdeš vpravo dole. MIA běží v autě bez cloudu, tihle tři ne: hovor jde přes ElevenLabs.
-                Zvuk se neukládá, textový přepis se uchovává 30 dní. Jména posádky jsou fanouškovská pocta bez vazby na jakýkoli pořad.
+            <p class="crew-note" id="crew-disclosure">
+                Hlasoví průvodci se načtou až po tvém souhlasu a výběru průvodce. Hovor zajišťuje ElevenLabs, nikoli lokální MIA.
+                Zvuk se neukládá; textový přepis se uchovává 30 dní. Před pokračováním si přečti
+                <a href="https://elevenlabs.io/privacy" target="_blank" rel="noopener noreferrer">zásady ochrany soukromí ElevenLabs</a>.
             </p>
+            <label class="crew-consent">
+                <input id="crew-consent" type="checkbox" aria-describedby="crew-disclosure">
+                Rozumím, že připojení hlasového průvodce využívá službu ElevenLabs a že textový přepis může být uchován 30 dní.
+            </label>
         </div>
     </section>
 
@@ -470,7 +475,7 @@
 
     <!-- CREW VOICE GUIDES (REQ-WEB-003): one ElevenLabs widget, switched between three public agents.
          The agent IDs are public by design; the agents only accept this site's origin. -->
-    <div id="crew-widget"></div>
+    <div id="crew-widget" aria-live="polite"></div>
     <script>
         (function () {
             'use strict';
@@ -481,14 +486,22 @@
             };
             var mount = document.getElementById('crew-widget');
             var cards = document.querySelectorAll('.crew-card');
+            var consent = document.getElementById('crew-consent');
             var current = null;
+            var pendingName = null;
+            var scriptState = 'idle';
 
-            function show(name) {
-                if (!mount || !CREW[name] || name === current) {
+            function setStatus(message) {
+                if (mount) {
+                    mount.textContent = message;
+                }
+            }
+
+            function mountGuide(name) {
+                if (!mount || !CREW[name] || !consent || !consent.checked || current === name) {
                     return;
                 }
                 current = name;
-                // Replacing the element ends any running conversation with the previous guide.
                 mount.textContent = '';
                 var widget = document.createElement('elevenlabs-convai');
                 widget.setAttribute('agent-id', CREW[name]);
@@ -500,15 +513,57 @@
                 });
             }
 
-            cards.forEach(function (card) {
-                card.addEventListener('click', function () {
-                    show(card.getAttribute('data-crew'));
-                });
+            function loadWidget(name) {
+                pendingName = name;
+                if (scriptState === 'loaded') {
+                    mountGuide(name);
+                    return;
+                }
+                if (scriptState === 'loading') {
+                    setStatus('Načítám hlasového průvodce…');
+                    return;
+                }
+
+                scriptState = 'loading';
+                setStatus('Načítám hlasového průvodce…');
+                var script = document.createElement('script');
+                script.src = 'https://unpkg.com/@elevenlabs/convai-widget-embed@0.28.0';
+                script.async = true;
+                script.onload = function () {
+                    scriptState = 'loaded';
+                    mountGuide(pendingName);
+                };
+                script.onerror = function () {
+                    scriptState = 'idle';
+                    setStatus('Hlasového průvodce se nepodařilo načíst. Zkus to prosím znovu.');
+                };
+                document.head.appendChild(script);
+            }
+
+            consent.addEventListener('change', function () {
+                if (!consent.checked) {
+                    current = null;
+                    mount.textContent = '';
+                    cards.forEach(function (card) {
+                        card.classList.remove('crew-active');
+                        card.setAttribute('aria-pressed', 'false');
+                    });
+                }
             });
 
-            show('holly');
+            cards.forEach(function (card) {
+                card.addEventListener('click', function () {
+                    if (!consent || !consent.checked) {
+                        setStatus('Nejdřív potvrď souhlas s připojením přes ElevenLabs.');
+                        if (consent) {
+                            consent.focus();
+                        }
+                        return;
+                    }
+                    loadWidget(card.getAttribute('data-crew'));
+                });
+            });
         })();
     </script>
-    <script src="https://unpkg.com/@elevenlabs/convai-widget-embed" async type="text/javascript"></script>
 </body>
 </html>
