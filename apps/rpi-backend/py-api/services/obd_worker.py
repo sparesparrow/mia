@@ -161,6 +161,7 @@ class MIAOBDWorker:
         self.car_state = DynamicCarState()
         self.elm_emulator = None
         self.elm_thread: Optional[threading.Thread] = None
+        self._threads = []
 
         # Connection state
         self._elm_initialized = False
@@ -178,20 +179,25 @@ class MIAOBDWorker:
             logger.error("ELM327-emulator not installed. Install with: pip install ELM327-emulator")
     
     def start(self):
-        """Start the OBD worker"""
+        """Start the OBD worker and return without waiting for emulator initialization."""
         if not ELM327_AVAILABLE:
             logger.error("Cannot start OBD worker: ELM327-emulator not available")
             return False
+        if self.running:
+            logger.warning("OBD worker is already running")
+            return False
 
-        # Connect to broker for command/control
+        # Socket creation happens before thread start; after handoff each socket is
+        # exclusively used and closed by its owning worker thread.
         self.broker_socket = self.context.socket(zmq.DEALER)
+        self.broker_socket.setsockopt(zmq.LINGER, 0)
         import uuid
         worker_id = str(uuid.uuid4())
         self.broker_socket.setsockopt_string(zmq.IDENTITY, worker_id)
         self.broker_socket.connect(self.broker_url)
 
-        # Subscribe to telemetry PUB socket (mcu/telemetry + mcu/status)
         self.telemetry_socket = self.context.socket(zmq.SUB)
+        self.telemetry_socket.setsockopt(zmq.LINGER, 0)
         self.telemetry_socket.connect(self.telemetry_url)
         self.telemetry_socket.subscribe("mcu/telemetry")
         self.telemetry_socket.subscribe("mcu/status")
@@ -200,49 +206,53 @@ class MIAOBDWorker:
         logger.info(f"OBD worker started, connected to broker at {self.broker_url}")
         logger.info(f"Subscribed to telemetry at {self.telemetry_url}")
 
-        # Register with broker
-        self._register_worker()
-
-        # Start telemetry listener thread
-        telemetry_thread = threading.Thread(target=self._telemetry_loop, daemon=True)
-        telemetry_thread.start()
-
-        # Start broker message handler thread
-        broker_thread = threading.Thread(target=self._broker_message_loop, daemon=True)
-        broker_thread.start()
-
-        # Start telemetry publishing thread, only when there is somewhere to publish
+        self._threads = [
+            threading.Thread(target=self._telemetry_loop, name="obd-telemetry", daemon=True),
+            threading.Thread(target=self._broker_message_loop, name="obd-broker", daemon=True),
+        ]
         if self.telemetry_pub_endpoint:
-            telemetry_pub_thread = threading.Thread(target=self._telemetry_publish_loop, daemon=True)
-            telemetry_pub_thread.start()
+            self._threads.append(
+                threading.Thread(target=self._telemetry_publish_loop, name="obd-telemetry-pub", daemon=True)
+            )
         else:
             logger.info(
                 f"OBD telemetry publishing is off ({TELEMETRY_PUB_ENDPOINT_ENV} is not set)"
             )
 
-        # Start ELM327 emulator with init sequence
-        self._start_elm_emulator()
+        # Emulator initialization/retry can take minutes. Keep it off the caller's thread.
+        self.elm_thread = threading.Thread(
+            target=self._start_elm_emulator, name="obd-elm", daemon=True
+        )
+        self._threads.append(self.elm_thread)
 
+        for thread in self._threads:
+            thread.start()
         return True
-    
+
     def stop(self):
-        """Stop the OBD worker"""
+        """Stop loops, let each thread close its own socket, then terminate the context."""
+        if not self.running and self.context.closed:
+            return
+
         self.running = False
-        
-        if self.broker_socket:
-            self.broker_socket.close()
-        if self.telemetry_socket:
-            self.telemetry_socket.close()
-        
+        current = threading.current_thread()
+        for thread in self._threads:
+            if thread is not current and thread.is_alive():
+                thread.join()
+
         if self.elm_emulator:
             # ELM327 emulator cleanup if needed
             pass
-        
+
+        alive = [thread.name for thread in self._threads if thread.is_alive()]
+        if alive:
+            raise RuntimeError(f"OBD worker threads did not stop: {', '.join(alive)}")
+
         self.context.term()
         logger.info("OBD worker stopped")
-    
+
     def _register_worker(self):
-        """Register this worker with the broker"""
+        """Register with the broker; called only by the broker socket owner."""
         message = {
             "type": "WORKER_REGISTER",
             "worker_type": "OBD",
@@ -251,73 +261,79 @@ class MIAOBDWorker:
         }
         self.broker_socket.send_json(message)
         logger.info("Registered OBD worker with broker")
-    
+
     def _telemetry_loop(self):
-        """Listen for telemetry updates from serial bridge"""
+        """Listen for telemetry updates; this thread owns and closes its SUB socket."""
+        socket = self.telemetry_socket
         poller = zmq.Poller()
-        poller.register(self.telemetry_socket, zmq.POLLIN)
-
-        while self.running:
-            try:
-                socks = dict(poller.poll(100))  # 100ms timeout
-
-                if self.telemetry_socket in socks and socks[self.telemetry_socket] == zmq.POLLIN:
-                    # Receive multipart: [topic][message]
-                    parts = self.telemetry_socket.recv_multipart()
-                    if len(parts) >= 2:
-                        topic = parts[0].decode('utf-8')
-                        message_data = parts[1]
-
-                        if topic == "mcu/telemetry":
-                            try:
-                                data = json.loads(message_data.decode('utf-8'))
-                                self.car_state.update_from_telemetry(data)
-                                self._mcu_connected = True
-                                logger.debug(f"Updated car state: RPM={self.car_state.get_rpm()}, Speed={self.car_state.get_speed()}")
-                            except json.JSONDecodeError as e:
-                                logger.error(f"Failed to decode telemetry JSON: {e}")
-
-                        elif topic == "mcu/status":
-                            try:
-                                status = json.loads(message_data.decode('utf-8'))
-                                event = status.get("event")
-                                if event == "connected":
+        poller.register(socket, zmq.POLLIN)
+        try:
+            while self.running:
+                try:
+                    socks = dict(poller.poll(100))
+                    if socket in socks and socks[socket] == zmq.POLLIN:
+                        parts = socket.recv_multipart()
+                        if len(parts) >= 2:
+                            topic = parts[0].decode("utf-8")
+                            message_data = parts[1]
+                            if topic == "mcu/telemetry":
+                                try:
+                                    data = json.loads(message_data.decode("utf-8"))
+                                    self.car_state.update_from_telemetry(data)
                                     self._mcu_connected = True
-                                    logger.info(f"MCU connected: {status.get('device')}")
-                                elif event == "disconnected":
-                                    self._mcu_connected = False
-                                    logger.warning(f"MCU disconnected: {status.get('reason')}")
-                            except json.JSONDecodeError:
-                                pass
+                                    logger.debug(
+                                        f"Updated car state: RPM={self.car_state.get_rpm()}, "
+                                        f"Speed={self.car_state.get_speed()}"
+                                    )
+                                except json.JSONDecodeError as e:
+                                    logger.error(f"Failed to decode telemetry JSON: {e}")
+                            elif topic == "mcu/status":
+                                try:
+                                    status = json.loads(message_data.decode("utf-8"))
+                                    event = status.get("event")
+                                    if event == "connected":
+                                        self._mcu_connected = True
+                                        logger.info(f"MCU connected: {status.get('device')}")
+                                    elif event == "disconnected":
+                                        self._mcu_connected = False
+                                        logger.warning(f"MCU disconnected: {status.get('reason')}")
+                                except json.JSONDecodeError:
+                                    pass
+                except zmq.ZMQError as e:
+                    if self.running:
+                        logger.error(f"ZMQ error in telemetry loop: {e}")
+                    break
+                except Exception as e:
+                    logger.error(f"Error in telemetry loop: {e}")
+                    time.sleep(0.1)
+        finally:
+            poller.unregister(socket)
+            socket.close(0)
 
-            except zmq.ZMQError as e:
-                if self.running:
-                    logger.error(f"ZMQ error in telemetry loop: {e}")
-                break
-            except Exception as e:
-                logger.error(f"Error in telemetry loop: {e}")
-                time.sleep(0.1)
-    
     def _broker_message_loop(self):
-        """Handle messages from ZeroMQ broker"""
+        """Handle broker messages; this thread owns and closes the DEALER socket."""
+        socket = self.broker_socket
         poller = zmq.Poller()
-        poller.register(self.broker_socket, zmq.POLLIN)
-        
-        while self.running:
-            try:
-                socks = dict(poller.poll(1000))  # 1 second timeout
-                
-                if self.broker_socket in socks and socks[self.broker_socket] == zmq.POLLIN:
-                    message = self.broker_socket.recv_json()
-                    self._handle_broker_message(message)
-            except zmq.ZMQError as e:
-                if self.running:
-                    logger.error(f"ZMQ error in broker loop: {e}")
-                break
-            except Exception as e:
-                logger.error(f"Error in broker message loop: {e}")
-                time.sleep(0.1)
-    
+        poller.register(socket, zmq.POLLIN)
+        try:
+            self._register_worker()
+            while self.running:
+                try:
+                    socks = dict(poller.poll(250))
+                    if socket in socks and socks[socket] == zmq.POLLIN:
+                        message = socket.recv_json()
+                        self._handle_broker_message(message)
+                except zmq.ZMQError as e:
+                    if self.running:
+                        logger.error(f"ZMQ error in broker loop: {e}")
+                    break
+                except Exception as e:
+                    logger.error(f"Error in broker message loop: {e}")
+                    time.sleep(0.1)
+        finally:
+            poller.unregister(socket)
+            socket.close(0)
+
     def _handle_broker_message(self, message: Dict):
         """Handle incoming message from broker"""
         message_type = message.get("type")

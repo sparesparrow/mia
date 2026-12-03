@@ -181,3 +181,41 @@ def test_the_publish_loop_throttles_a_failing_send(make_worker, real_zmq, monkey
 
     assert worker._telemetry_payload.call_count >= 3  # it kept trying, and failed each time
     assert len([r for r in caplog.records if PUBLISH_ERROR in r.getMessage()]) == 1
+
+
+
+def test_start_returns_while_elm_initialization_runs_in_background(make_worker, obd, monkeypatch):
+    monkeypatch.setattr(obd, "ELM327_AVAILABLE", True)
+    worker = make_worker()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_elm_start():
+        entered.set()
+        release.wait(timeout=2)
+
+    monkeypatch.setattr(worker, "_start_elm_emulator", slow_elm_start)
+    try:
+        assert worker.start() is True
+        assert entered.wait(timeout=1), "ELM initialization thread did not start"
+        assert worker.running is True
+    finally:
+        release.set()
+        worker.stop()
+
+    assert all(not thread.is_alive() for thread in worker._threads)
+
+
+def test_stop_joins_socket_owners_before_terminating_context(make_worker, obd, monkeypatch):
+    monkeypatch.setattr(obd, "ELM327_AVAILABLE", True)
+    worker = make_worker()
+    monkeypatch.setattr(worker, "_start_elm_emulator", lambda: None)
+
+    assert worker.start() is True
+    threads = list(worker._threads)
+    worker.stop()
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert worker.context.closed
+    assert worker.broker_socket.closed
+    assert worker.telemetry_socket.closed
