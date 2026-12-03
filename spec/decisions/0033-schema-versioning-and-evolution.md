@@ -70,10 +70,9 @@ schemas/vehicle_telemetry_envelope.schema.json.
   implements. A protocol-version change is not a promise of automatic backward
   compatibility; rollout order and any dual-version period are specified by the
   interface that introduces the change.
-- For JSON envelopes, consumers reject unsupported major schema versions. Additive
-  optional fields may be introduced without changing the version only when the JSON
-  Schema and all consumers explicitly tolerate unknown fields. Changes to required
-  fields, types, units or semantics require a version increment.
+- For JSON envelopes, consumers reject unsupported schema versions. Any change to the
+  contract shape or meaning, including adding a field or signal, increments the version;
+  the JSON Schema and all consumers are updated in the same change (as required by ADR-0009).
 
 ## Consequences
 
