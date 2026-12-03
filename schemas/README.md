@@ -31,7 +31,7 @@ This directory contains the FlatBuffers schema definitions for the Modular IoT A
 - `AIState` - AI assistant states for LED feedback
 
 #### Vehicle Telemetry
-- `vehicle_telemetry.fbs` - Canonical source for `VehicleTelemetry` and `DpfStatus`
+- `vehicle_telemetry.fbs` - Canonical source for `VehicleTelemetry` and `DpfStatus`; every table field has a stable explicit ID, checked against `baseline/vehicle_telemetry.fbs` with `flatc --conform`
 - `VehicleTelemetry` - Shared vehicle telemetry table included by `schemas/mia.fbs`
 - `schemas/vehicle.fbs` - Thin wire wrapper that pins the PUB/SUB file identifier for vehicle telemetry
 - `DpfStatus` - Diesel Particulate Filter regeneration states
@@ -112,9 +112,9 @@ std::cout << "Pin: " << received->pin() << std::endl;
 
 When modifying schemas:
 
-1. **Additive Changes**: Adding new fields or tables is safe (backward compatible)
-2. **Breaking Changes**: Removing fields or changing types requires careful migration
-3. **Versioning**: Consider adding version fields to messages for compatibility checks
+1. **Stable field IDs**: Every table field must declare an explicit `(id: N)`; never renumber or reuse an ID.
+2. **Additive Changes**: Append new fields with the next unused ID; do not insert them into the middle of a table.
+3. **Compatibility gate**: Update the schema and generated bindings, then run `flatc --conform schemas/baseline/<name>.fbs -- schemas/<name>.fbs`. Baselines change only in a reviewed compatibility migration.
 
 ## Integration Points
 
