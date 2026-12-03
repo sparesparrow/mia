@@ -337,7 +337,7 @@ def test_the_python_venv_is_root_owned_even_when_package_install_is_skipped(pi):
 
 
 def test_root_run_tts_models_live_outside_the_service_users_writable_data(pi):
-    tts_dir = pi.install.parent / "var" / "lib" / "mia-tts" / "piper"
+    tts_dir = pi.install.parent.parent / "var" / "lib" / "mia-tts" / "piper"
     parent = tts_dir.parent
     assert f"chown root:root {parent}" in pi.calls
     assert f"chown -R root:root {tts_dir}" in pi.calls
