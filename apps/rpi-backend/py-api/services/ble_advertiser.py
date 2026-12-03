@@ -165,12 +165,8 @@ class BLEAdvertiser:
                 capture_output=True
             )
             
-            # Make discoverable
-            subprocess.run(
-                ["hciconfig", "hci0", "piscan"],
-                check=True,
-                capture_output=True
-            )
+            # Do not enable BR/EDR inquiry scan here. Discoverability and pairability
+            # are controlled exclusively by the enrollment pairing-window service.
             
             # Set class (OBD-II adapter)
             subprocess.run(
