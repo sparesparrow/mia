@@ -10,6 +10,7 @@ safety-critical response times, and edge optimization.
 import asyncio
 import importlib.util
 import logging
+import os
 import sys
 import time
 from dataclasses import asdict, dataclass, field, is_dataclass
@@ -53,13 +54,13 @@ except ImportError:
 
 def _load_vag_audi_bridge_class():
     try:
-        from vag_audi_bridge import VagAudiBridge
-        return VagAudiBridge, True
+        from vag_audi_bridge import VagAudiBridge, config_from_env
+        return VagAudiBridge, config_from_env, True
     except ImportError:
         module_path = Path(__file__).resolve().parent.parent / "vag-audi-bridge" / "main.py"
         if not module_path.exists():
             logging.warning("VAG Audi Bridge not available - limited functionality")
-            return None, False
+            return None, None, False
 
         try:
             spec = importlib.util.spec_from_file_location("vag_audi_bridge_main", module_path)
@@ -69,13 +70,13 @@ def _load_vag_audi_bridge_class():
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
-            return module.VagAudiBridge, True
+            return module.VagAudiBridge, module.config_from_env, True
         except Exception as exc:
             logging.warning(f"VAG Audi Bridge not available - limited functionality: {exc}")
-            return None, False
+            return None, None, False
 
 
-VagAudiBridge, VAG_AUDI_BRIDGE_AVAILABLE = _load_vag_audi_bridge_class()
+VagAudiBridge, vag_audi_config_from_env, VAG_AUDI_BRIDGE_AVAILABLE = _load_vag_audi_bridge_class()
 
 # Configure logging
 logging.basicConfig(
@@ -195,14 +196,9 @@ class AutomotiveMCPBridge:
         self.vag_audi_bridge = None
         if VAG_AUDI_BRIDGE_AVAILABLE and config.get("enable_vag_audi_integration", True):
             try:
-                vag_audi_config = {
-                    "model_hint": "Audi A3 8V MQB",
-                    "model_year": 2017,
-                    "enable_passive_monitoring": True,
-                    "enable_uds_polling": False,
-                    "allowed_read_services": ["19", "22"],
-                    "default_identifiers": ["F190"],
-                }
+                # Use the same install environment as the standalone VAG bridge. Explicit bridge
+                # configuration remains the final override for tests and deliberate per-instance settings.
+                vag_audi_config = vag_audi_config_from_env(os.environ)
                 vag_audi_config.update(config.get("vag_audi_config", {}))
                 self.vag_audi_bridge = VagAudiBridge(vag_audi_config)
                 logger.info("VAG Audi Bridge instantiated successfully")

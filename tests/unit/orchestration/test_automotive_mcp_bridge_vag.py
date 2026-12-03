@@ -46,6 +46,67 @@ class TestAutomotiveMCPBridgeVag(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+    @pytest.mark.req("REQ-AUTO-014")
+    async def test_vag_bridge_uses_install_vehicle_identity_and_transport_environment(self, monkeypatch):
+        monkeypatch.setenv("MIA_VEHICLE_VIN", "WAUZZZ8H04K000001")
+        monkeypatch.setenv("MIA_VEHICLE_MODEL", "Audi A4 Cabriolet 8H")
+        monkeypatch.setenv("MIA_VEHICLE_MODEL_YEAR", "2004")
+        monkeypatch.setenv("ZMQ_TELEMETRY_SUB", "tcp://127.0.0.1:5577")
+        monkeypatch.setenv("VAG_ENABLE_UDS_POLLING", "true")
+        monkeypatch.setenv("VAG_ALLOWED_READ_SERVICES", "22")
+        monkeypatch.setenv("VAG_DEFAULT_IDENTIFIERS", "F190,1234")
+
+        bridge = AutomotiveMCPBridge(
+            {"enable_citroen_integration": False, "enable_vag_audi_integration": True}
+        )
+        status = await bridge.vag_audi_bridge.get_vehicle_status()
+
+        self.assertEqual(status["vehicle_info"]["expected_vin"], "WAUZZZ8H04K000001")
+        self.assertEqual(status["vehicle_info"]["model_hint"], "Audi A4 Cabriolet 8H")
+        self.assertEqual(status["vehicle_info"]["model_year"], 2004)
+        self.assertEqual(status["connection"]["transport_endpoint"], "tcp://127.0.0.1:5577")
+        self.assertTrue(status["connection"]["uds_polling"])
+        self.assertEqual(bridge.vag_audi_bridge.config["allowed_read_services"], ["22"])
+        self.assertEqual(bridge.vag_audi_bridge.config["default_identifiers"], ["F190", "1234"])
+
+    @pytest.mark.req("REQ-AUTO-014")
+    async def test_vag_bridge_has_no_hard_coded_a3_identity_when_environment_is_unset(self, monkeypatch):
+        for name in (
+            "MIA_VEHICLE_VIN",
+            "MIA_VEHICLE_MODEL",
+            "MIA_VEHICLE_MODEL_YEAR",
+            "ZMQ_TELEMETRY_SUB",
+            "VAG_ENABLE_UDS_POLLING",
+            "VAG_ALLOWED_READ_SERVICES",
+            "VAG_DEFAULT_IDENTIFIERS",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+        bridge = AutomotiveMCPBridge(
+            {"enable_citroen_integration": False, "enable_vag_audi_integration": True}
+        )
+        status = await bridge.vag_audi_bridge.get_vehicle_status()
+
+        self.assertIsNone(status["vehicle_info"]["model_hint"])
+        self.assertIsNone(status["vehicle_info"]["model_year"])
+        self.assertIsNone(status["vehicle_info"]["expected_vin"])
+
+    @pytest.mark.req("REQ-AUTO-014")
+    async def test_explicit_vag_config_overrides_install_environment(self, monkeypatch):
+        monkeypatch.setenv("MIA_VEHICLE_MODEL", "Audi A4 Cabriolet 8H")
+        monkeypatch.setenv("MIA_VEHICLE_MODEL_YEAR", "2004")
+        bridge = AutomotiveMCPBridge(
+            {
+                "enable_citroen_integration": False,
+                "enable_vag_audi_integration": True,
+                "vag_audi_config": {"model_hint": "Audi A3 8V MQB", "model_year": 2017},
+            }
+        )
+        status = await bridge.vag_audi_bridge.get_vehicle_status()
+
+        self.assertEqual(status["vehicle_info"]["model_hint"], "Audi A3 8V MQB")
+        self.assertEqual(status["vehicle_info"]["model_year"], 2017)
+
     async def test_vag_bridge_is_instantiated_with_safe_defaults(self):
         self.assertIsNotNone(self.bridge.vag_audi_bridge)
         self.assertTrue(self.bridge.metrics["vag_audi_bridge_active"])
