@@ -74,6 +74,12 @@ class TestSystemdDependencyOrdering(unittest.TestCase):
         after = " ".join(unit.get("Unit", {}).get("After", []))
         self.assertIn("mia-serial-bridge", after)
 
+    def test_obd_worker_publishes_on_dedicated_loopback_port(self):
+        unit = self._get_unit("mia-obd-worker")
+        env = " ".join(unit.get("Service", {}).get("Environment", []))
+        self.assertIn("OBD_TELEMETRY_PUB_ENDPOINT=tcp://127.0.0.1:5564", env)
+        self.assertNotIn("OBD_TELEMETRY_PUB_ENDPOINT=tcp://*:5564", env)
+
     def test_broker_service_exists(self):
         self._get_unit("zmq-broker")
 
