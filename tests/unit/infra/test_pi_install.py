@@ -324,12 +324,12 @@ def test_every_installed_code_tree_is_root_owned_and_not_group_or_world_writable
     for path in paths:
         assert f"chown -R root:root {pi.install}/{path}" in pi.calls
     assert "--no-preserve=ownership" in text
-    assert f"chmod -R go-w {pi.install}/apps/rpi-backend/py-api" in pi.calls
+    assert 'run_privileged chmod -R go-w "$INSTALL_DIR/$path"' in text
 
 
 def test_the_python_venv_is_root_owned_even_when_package_install_is_skipped(pi):
     assert f"chown -R root:root {pi.venv}" in pi.calls
-    assert f"chmod -R go-w {pi.venv}" in pi.calls
+    assert 'run_privileged chmod -R go-w "$VENV_DIR"' in INSTALL_SCRIPT.read_text()
     assert pi.calls.index(f"chown -R root:root {pi.venv}") > pi.calls.index(
         f"chown root:root {pi.install}"
     )
