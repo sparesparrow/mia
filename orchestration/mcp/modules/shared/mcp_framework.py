@@ -186,7 +186,8 @@ class MCPError(Exception):
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert error to dictionary"""
-        error = {"code": self.code, "message": self.message}
+        # Keep JSON-RPC code while exposing the shared service error contract.
+        error = {"status": self.code, "code": self.code, "message": self.message}
         if self.data is not None:
             error["data"] = self.data
         return error
