@@ -14,11 +14,13 @@ const isVercel = /vercel\.app/.test(Cypress.config('baseUrl') || '');
         });
     });
 
-    it('the homepage renders with one h1 and the voice widget', () => {
+    it('the homepage renders without loading the voice widget before consent', () => {
         cy.visit('/');
         cy.get('h1').should('have.length', 1);
         cy.get('main#main').should('exist');
-        cy.get('#crew-widget elevenlabs-convai').should('have.length', 1);
+        cy.get('#crew-consent').should('exist').and('not.be.checked');
+        cy.get('#crew-widget elevenlabs-convai').should('not.exist');
+        cy.get('script[src*="unpkg.com/@elevenlabs/convai-widget-embed"]').should('not.exist');
     });
 
     it('the homepage assets resolve', () => {
