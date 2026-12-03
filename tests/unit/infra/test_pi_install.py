@@ -92,6 +92,7 @@ def pi(tmp_path_factory):
         "MIA_BASE_PYTHON": sys.executable,
         "MIA_PY_REQUIREMENTS": str(requirements),
         "MIA_USER": "mia-install-test",
+        "MIA_TTS_DATA_DIR": str(root / "var" / "lib" / "mia-tts" / "piper"),
     }
 
     def install(run_env):
@@ -333,6 +334,19 @@ def test_the_python_venv_is_root_owned_even_when_package_install_is_skipped(pi):
     assert pi.calls.index(f"chown -R root:root {pi.venv}") > pi.calls.index(
         f"chown root:root {pi.install}"
     )
+
+
+def test_root_run_tts_models_live_outside_the_service_users_writable_data(pi):
+    tts_dir = pi.install.parent / "var" / "lib" / "mia-tts" / "piper"
+    parent = tts_dir.parent
+    assert f"chown root:root {parent}" in pi.calls
+    assert f"chown -R root:root {tts_dir}" in pi.calls
+    text = INSTALL_SCRIPT.read_text()
+    assert 'run_privileged chmod 755 "$tts_parent"' in text
+    assert 'run_privileged chmod -R go-w "$TTS_DATA_DIR"' in text
+    unit = (REPO_ROOT / "infra" / "systemd" / "mia-tts.service").read_text()
+    assert "Environment=PIPER_DATA_DIR=/var/lib/mia-tts/piper" in unit
+    assert "/opt/mia/data/piper" not in unit
 
 
 def test_install_refuses_to_execute_a_service_user_owned_source_checkout():
