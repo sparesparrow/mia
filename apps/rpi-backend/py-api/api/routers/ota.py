@@ -32,7 +32,5 @@ async def ota_status():
     return {
         "current_version": _current_version(),
         "update_method": "verified-ssh-package",
-        "staging_ready": False,
-        "rollback_available": False,
         "live_dir": str(MIA_BASE / "apps"),
     }

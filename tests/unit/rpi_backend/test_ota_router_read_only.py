@@ -26,8 +26,6 @@ def test_status_is_read_only_and_reports_verified_update_method(monkeypatch, tmp
     assert response == {
         "current_version": "1.2.3",
         "update_method": "verified-ssh-package",
-        "staging_ready": False,
-        "rollback_available": False,
         "live_dir": str(tmp_path / "apps"),
     }
     assert list(tmp_path.iterdir()) == [version_file]
