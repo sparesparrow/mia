@@ -500,7 +500,7 @@
             }
 
             function mountGuide(name) {
-                if (!mount || !CREW[name] || current === name) {
+                if (!mount || !CREW[name] || !consent || !consent.checked || current === name) {
                     return;
                 }
                 current = name;
@@ -522,12 +522,12 @@
                     return;
                 }
                 if (scriptState === 'loading') {
-                    setStatus('Načítám hlasového průvodce…');
+                    setStatus('Loading the voice guide…');
                     return;
                 }
 
                 scriptState = 'loading';
-                setStatus('Načítám hlasového průvodce…');
+                setStatus('Loading the voice guide…');
                 var script = document.createElement('script');
                 script.src = 'https://unpkg.com/@elevenlabs/convai-widget-embed@0.28.0';
                 script.async = true;
@@ -537,15 +537,26 @@
                 };
                 script.onerror = function () {
                     scriptState = 'idle';
-                    setStatus('Hlasového průvodce se nepodařilo načíst. Zkus to prosím znovu.');
+                    setStatus('Could not load the voice guide. Please try again.');
                 };
                 document.head.appendChild(script);
             }
 
+            consent.addEventListener('change', function () {
+                if (!consent.checked) {
+                    current = null;
+                    mount.textContent = '';
+                    cards.forEach(function (card) {
+                        card.classList.remove('crew-active');
+                        card.setAttribute('aria-pressed', 'false');
+                    });
+                }
+            });
+
             cards.forEach(function (card) {
                 card.addEventListener('click', function () {
                     if (!consent || !consent.checked) {
-                        setStatus('Nejdřív potvrď souhlas s připojením přes ElevenLabs.');
+                        setStatus('Please confirm consent to connect through ElevenLabs first.');
                         if (consent) {
                             consent.focus();
                         }

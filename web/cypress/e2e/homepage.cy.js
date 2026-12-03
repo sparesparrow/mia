@@ -28,6 +28,11 @@ describe('Homepage voice guides', () => {
         });
         cy.wrap(seen).its('size').should('eq', CREW.length);
         cy.get('@widgetScript.all').should('have.length', 1);
+
+        // Consent can be withdrawn after loading; remove the widget and reset the selection.
+        cy.get('#crew-consent').uncheck();
+        cy.get('#crew-widget elevenlabs-convai').should('not.exist');
+        cy.get('.crew-card[aria-pressed="true"]').should('have.length', 0);
     });
 
     it('says that the guides run in the ElevenLabs cloud', () => {

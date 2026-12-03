@@ -498,7 +498,7 @@
             }
 
             function mountGuide(name) {
-                if (!mount || !CREW[name] || current === name) {
+                if (!mount || !CREW[name] || !consent || !consent.checked || current === name) {
                     return;
                 }
                 current = name;
@@ -539,6 +539,17 @@
                 };
                 document.head.appendChild(script);
             }
+
+            consent.addEventListener('change', function () {
+                if (!consent.checked) {
+                    current = null;
+                    mount.textContent = '';
+                    cards.forEach(function (card) {
+                        card.classList.remove('crew-active');
+                        card.setAttribute('aria-pressed', 'false');
+                    });
+                }
+            });
 
             cards.forEach(function (card) {
                 card.addEventListener('click', function () {
