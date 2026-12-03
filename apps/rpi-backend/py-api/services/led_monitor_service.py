@@ -136,6 +136,8 @@ class LEDMonitorService:
         # Subscribe to telemetry
         self.telemetry_socket = self.context.socket(zmq.SUB)
         self.telemetry_socket.connect(self.telemetry_url)
+        obd_port = os.environ.get("ZMQ_OBD_PORT", "5564")
+        self.telemetry_socket.connect(f"tcp://localhost:{obd_port}")
         self.telemetry_socket.subscribe("mcu/telemetry")  # MCU telemetry
         self.telemetry_socket.subscribe("obd/telemetry")  # OBD telemetry
 

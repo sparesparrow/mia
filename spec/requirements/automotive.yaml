@@ -11,12 +11,18 @@ requirements:
   acceptance:
   - Car state follows the MCU telemetry it is fed
   - Car state maps onto the OBD PIDs the emulator serves
-  - obd/telemetry goes out on the worker's own PUB socket, only when OBD_TELEMETRY_PUB_ENDPOINT is set, and repeated
-    publish errors are logged at most once a minute
+  - obd/telemetry is published as topic-framed JSON on the dedicated loopback PUB endpoint (default port 5564)
+  - the API, LED monitor and Citroën bridge consume obd/telemetry independently of MCU port 5556 and FlatBuffers port 5557
+  - repeated publish errors are logged at most once a minute
   implemented_in:
   - apps/rpi-backend/py-api/services/obd_worker.py
+  - apps/rpi-backend/py-api/api/main.py
+  - apps/rpi-backend/py-api/services/led_monitor_service.py
+  - orchestration/mcp/modules/citroen-c4-bridge/main.py
   services:
   - mia-obd-worker
+  - mia-api
+  - mia-citroen-bridge
   not_proven: A real OBD client against the Pi
 - id: REQ-AUTO-002
   title: OBD physics engine

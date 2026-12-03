@@ -14,6 +14,7 @@ Integrates with:
 import asyncio
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -115,7 +116,9 @@ class CitroenC4Bridge:
         # ZeroMQ integration
         self.zmq_ctx = zmq.asyncio.Context()
         self.telemetry_sub = self.zmq_ctx.socket(zmq.SUB)
-        self.telemetry_sub.connect("tcp://127.0.0.1:5556")  # Connect to serial bridge PUB
+        self.telemetry_sub.connect("tcp://127.0.0.1:5556")  # MCU telemetry and status
+        obd_port = os.environ.get("ZMQ_OBD_PORT", "5564")
+        self.telemetry_sub.connect(f"tcp://127.0.0.1:{obd_port}")  # Dedicated OBD JSON PUB
         self.telemetry_sub.subscribe(b"mcu/telemetry")
         self.telemetry_sub.subscribe(b"obd/telemetry")
         self.telemetry_sub.subscribe(b"mcu/status")

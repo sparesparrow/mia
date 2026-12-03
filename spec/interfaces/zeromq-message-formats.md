@@ -241,9 +241,12 @@ Telemetry uses PUB/SUB pattern with topic-based filtering.
 
 **Topic**: `obd/telemetry`
 
-**Publisher**: OBD Worker, on its own PUB socket bound to `OBD_TELEMETRY_PUB_ENDPOINT` at 10 Hz. Not on port 5556,
-which the serial bridge owns. When the variable is not set, the worker publishes nothing. No port is assigned and no
-consumer is wired yet.
+**Publisher**: OBD Worker, on its own PUB socket bound to `OBD_TELEMETRY_PUB_ENDPOINT` at 10 Hz.
+The Pi systemd unit binds `tcp://127.0.0.1:5564` by default. This is a dedicated loopback-only JSON channel:
+port 5556 belongs to the serial bridge (MCU JSON), and port 5557 carries the vehicle FlatBuffers stream.
+The API consumes this stream on `ZMQ_OBD_PORT` (default `5564`); the LED monitor and Citroën bridge subscribe
+to the same endpoint. `ZMQ_OBD_PORT` can be changed consistently for all consumers, while the publisher endpoint
+is configured through `OBD_TELEMETRY_PUB_ENDPOINT`.
 
 **Message Format**:
 ```json
@@ -306,11 +309,17 @@ All error responses follow this format:
 
 ### Telemetry Subscription
 
+The three telemetry transports are intentionally separate because their wire formats differ:
+
 ```
-1. Client → Telemetry PUB: Subscribe to topic "obd/telemetry"
-2. OBD Worker → Telemetry PUB: Publish {topic: "obd/telemetry", data: {...}}
-3. Telemetry PUB → Client: {topic: "obd/telemetry", data: {...}}
+MCU JSON:       Serial Bridge PUB :5556  → API / LED / vehicle bridges
+Vehicle binary: Vehicle PUB :5557       → API FlatBuffers decoder
+OBD JSON:       OBD Worker PUB :5564    → API / LED / Citroën bridge
 ```
+
+The OBD publisher sends a two-frame ZeroMQ message: `obd/telemetry` topic followed by UTF-8 JSON.
+Consumers subscribe to that topic on the dedicated endpoint; they must not attach the JSON decoder to the
+FlatBuffers vehicle channel on port 5557.
 
 ## Implementation Notes
 

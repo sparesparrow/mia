@@ -4,6 +4,9 @@ Uses FastAPI TestClient to test endpoints without a running server.
 """
 import sys
 import os
+import asyncio
+import json
+import zmq
 import pytest
 
 # Add py-api to path so we can import the app
@@ -115,6 +118,25 @@ class TestTelemetryContract:
         assert body["telemetry"]["esp32-obd-001"]["adc_value"] == 512
         assert body["telemetry"]["esp32-obd-001"]["source"] == "mcu/telemetry"
 
+    def test_obd_telemetry_is_cached_under_its_device_id(self, client):
+        _clear_api_runtime_state()
+        api_main._transport_health["obd_telemetry"].update(
+            {"connected": False, "last_message_at": None, "message_count": 0}
+        )
+        device_id = api_main._handle_obd_telemetry({
+            "device_id": "obd_worker",
+            "engine_rpm": 2500,
+            "speed_kmh": 60,
+            "coolant_temp_c": 85,
+            "timestamp": "2026-12-03T12:00:00",
+        })
+        assert device_id == "obd_worker"
+        entry = api_main.telemetry_cache[device_id]
+        assert entry["engine_rpm"] == 2500
+        assert entry["source"] == "obd/telemetry"
+        assert entry["source_timestamp"] == "2026-12-03T12:00:00"
+        assert api_main._transport_health["obd_telemetry"]["message_count"] == 1
+
     def test_devices_reflect_serial_bridge_status(self, client):
         _clear_api_runtime_state()
         api_main._handle_mcu_status(
@@ -130,6 +152,45 @@ class TestTelemetryContract:
         devices = {device["device_id"]: device for device in body["devices"]}
         assert "serial-ttyUSB0" in devices
         assert devices["serial-ttyUSB0"]["status"] == "online"
+
+
+def test_obd_json_pub_reaches_api_consumer():
+    _clear_api_runtime_state()
+    api_main._transport_health["obd_telemetry"].update(
+        {"connected": False, "last_message_at": None, "message_count": 0}
+    )
+
+    async def exercise_transport():
+        publisher_context = zmq.Context()
+        publisher = publisher_context.socket(zmq.PUB)
+        publisher.bind("tcp://127.0.0.1:*")
+        endpoint = publisher.getsockopt(zmq.LAST_ENDPOINT).decode("ascii")
+        consumer = asyncio.create_task(api_main.consume_obd_telemetry(endpoint))
+        try:
+            await asyncio.sleep(0.2)  # allow the SUB subscription to propagate
+            payload = {
+                "device_id": "obd_worker",
+                "engine_rpm": 1800,
+                "speed_kmh": 42,
+                "coolant_temp_c": 88,
+                "timestamp": "2026-12-03T12:00:00",
+            }
+            publisher.send_multipart([b"obd/telemetry", json.dumps(payload).encode()])
+            for _ in range(100):
+                if api_main.telemetry_cache.get("obd_worker", {}).get("source") == "obd/telemetry":
+                    break
+                await asyncio.sleep(0.02)
+
+            assert api_main.telemetry_cache["obd_worker"]["engine_rpm"] == 1800
+            assert api_main._transport_health["obd_telemetry"]["message_count"] == 1
+        finally:
+            consumer.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await consumer
+            publisher.close(0)
+            publisher_context.term()
+
+    asyncio.run(exercise_transport())
 
 
 class TestSessionLifecycle:

@@ -124,11 +124,13 @@ telemetry_tasks: List[asyncio.Task] = []
 
 MCU_TELEMETRY_PORT = int(os.environ.get("ZMQ_MCU_PORT", "5556"))
 VEHICLE_TELEMETRY_PORT = int(os.environ.get("ZMQ_VEHICLE_PORT", os.environ.get("ZMQ_PUB_PORT", "5557")))
+OBD_TELEMETRY_PORT = int(os.environ.get("ZMQ_OBD_PORT", "5564"))
 
 # ── Transport health tracking ─────────────────────────────────────────
 _transport_health: Dict[str, Any] = {
     "mcu_telemetry": {"connected": False, "last_message_at": None, "message_count": 0},
     "vehicle_telemetry": {"connected": False, "last_message_at": None, "message_count": 0},
+    "obd_telemetry": {"connected": False, "last_message_at": None, "message_count": 0},
     "broker": {"connected": False},
 }
 _api_start_time: Optional[str] = None
@@ -152,6 +154,7 @@ async def lifespan(app: FastAPI):
         [
             asyncio.create_task(consume_mcu_telemetry(), name="mia-mcu-telemetry"),
             asyncio.create_task(consume_vehicle_telemetry(), name="mia-vehicle-telemetry"),
+            asyncio.create_task(consume_obd_telemetry(), name="mia-obd-telemetry"),
         ]
     )
 
@@ -439,6 +442,26 @@ def _build_telemetry_source_summary() -> Dict[str, Any]:
     return sources
 
 
+def _handle_obd_telemetry(payload: Dict[str, Any]) -> str:
+    """Cache normalized JSON telemetry emitted by the OBD worker."""
+    device_id = payload.get("device_id")
+    if not isinstance(device_id, str) or not device_id.strip():
+        device_id = "obd_worker"
+    timestamp = datetime.now().isoformat()
+    cache_entry = dict(telemetry_cache.get(device_id, {}))
+    source_timestamp = payload.get("timestamp")
+    cache_entry.update(payload)
+    cache_entry["timestamp"] = timestamp
+    cache_entry["source"] = "obd/telemetry"
+    if source_timestamp is not None:
+        cache_entry["source_timestamp"] = source_timestamp
+    telemetry_cache[device_id] = cache_entry
+    _transport_health["obd_telemetry"]["connected"] = True
+    _transport_health["obd_telemetry"]["last_message_at"] = timestamp
+    _transport_health["obd_telemetry"]["message_count"] += 1
+    return device_id
+
+
 async def consume_mcu_telemetry():
     """
     Background task to consume JSON telemetry/status emitted by the serial bridge.
@@ -532,6 +555,43 @@ async def consume_vehicle_telemetry():
         raise
     except Exception as e:
         logger.error(f"Failed to start telemetry consumer: {e}")
+    finally:
+        sub.close(0)
+        ctx.term()
+
+
+async def consume_obd_telemetry(endpoint: Optional[str] = None):
+    """Consume topic-framed JSON from the dedicated OBD PUB channel."""
+    ctx = zmq.asyncio.Context()
+    sub = ctx.socket(zmq.SUB)
+    try:
+        endpoint = endpoint or f"tcp://localhost:{OBD_TELEMETRY_PORT}"
+        sub.connect(endpoint)
+        sub.setsockopt(zmq.SUBSCRIBE, b"obd/telemetry")
+        logger.info("Connected to OBD telemetry subscriber on %s", endpoint)
+        while True:
+            try:
+                parts = await sub.recv_multipart()
+                if len(parts) != 2 or parts[0] != b"obd/telemetry":
+                    logger.warning("Ignoring malformed OBD telemetry frame")
+                    continue
+                payload = json.loads(parts[1].decode("utf-8"))
+                if isinstance(payload, dict):
+                    _handle_obd_telemetry(payload)
+                else:
+                    logger.warning("Ignoring non-object OBD telemetry payload")
+            except asyncio.CancelledError:
+                raise
+            except json.JSONDecodeError as exc:
+                logger.warning("Malformed OBD telemetry JSON: %s", exc)
+            except Exception as exc:
+                logger.error("Error processing OBD telemetry message: %s", exc)
+                await asyncio.sleep(1)
+    except asyncio.CancelledError:
+        logger.info("OBD telemetry consumer cancelled")
+        raise
+    except Exception as exc:
+        logger.error("Failed to start OBD telemetry consumer: %s", exc)
     finally:
         sub.close(0)
         ctx.term()
