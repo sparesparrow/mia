@@ -3,6 +3,8 @@ FastAPI Server for Raspberry Pi
 Implements Phase 3.1: REST API Development
 """
 from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, model_validator
 from typing import List, Optional, Dict, Any
@@ -185,6 +187,25 @@ app = FastAPI(
     lifespan=lifespan,
     dependencies=[Depends(enforce_api_auth)],
 )
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request, exc: HTTPException):
+    """Return a stable error envelope for expected API failures."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"status": exc.status_code, "message": str(exc.detail)},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc: RequestValidationError):
+    """Expose validation failures using the same status/message contract."""
+    return JSONResponse(
+        status_code=422,
+        content={"status": 422, "message": "Request validation failed"},
+    )
+
 app.include_router(ota_router)
 app.include_router(logs_router)
 app.include_router(anpr_router)
