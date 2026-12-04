@@ -1,0 +1,15 @@
+#cloud-config
+# MIA SD image. No credentials here: the login and WiFi come from mia-provision.conf (see
+# mia-provision.service) and the API key and session secret are made on the Pi (mia-install).
+# The installer, its units and the SOURCE pin are written into the root filesystem by
+# tools/image/build-sd-image.sh, so they exist before cloud-init runs.
+hostname: "mia"
+manage_etc_hosts: true
+packages:
+- avahi-daemon
+apt:
+  preserve_sources_list: true
+  conf: |
+    Acquire {
+      Check-Date "false";
+    };

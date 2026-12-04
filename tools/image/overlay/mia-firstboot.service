@@ -1,0 +1,17 @@
+[Unit]
+Description=MIA first-boot install (sparesparrow/mia)
+Wants=network-online.target
+After=network-online.target time-sync.target cloud-final.service
+ConditionPathExists=!/var/lib/mia/.installed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mia-install /var/lib/mia-setup
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=60
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
