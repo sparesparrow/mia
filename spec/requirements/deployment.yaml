@@ -122,3 +122,24 @@ requirements:
     update of an existing install, not a first install on a clean card, and on Bookworm (3.11) only in CI. The failure
     paths (fetch error, differing local changes, a crash-looping unit) were not exercised on the Pi. The adapter is still
     discoverable after a deploy because mia-ble-advertiser runs piscan itself.
+- id: REQ-DEP-009
+  title: Secret-free SD card image
+  statement: The release workflow shall build a flashable Raspberry Pi SD card image from the pinned Raspberry Pi OS
+    Lite image plus an overlay that carries no credentials, and shall fail the build when the overlay or the image's
+    added files contain any.
+  evidence: implemented_and_ci_tested
+  acceptance:
+  - The overlay (cloud-init seed, installer, units, provisioning script) passes the secret scan, and the scan fails on
+    a planted PSK, private key, API key, Tailscale key, SSH public key and password hash
+  - The provisioning script turns a mia-provision.conf into a root-only cloud-init fragment and a mode-0600 NetworkManager
+    profile, deletes the file, and refuses a file that leaves the Pi without a login or carries a password that is not a hash
+  - The installer makes MIA_API_KEY and MIA_SESSION_SECRET on the device and installs Tailscale only when a key is given
+  - release.yml builds the image in its own job, the publish job needs it, and the image joins SHA256SUMS.txt
+  implemented_in:
+  - tools/image/
+  - .github/workflows/release.yml
+  not_proven: The image has not been booted on a Raspberry Pi. The first-boot install (network, apt, git clone of the tag,
+    pip install, units) and the provisioning unit's ordering before cloud-init and NetworkManager are untested, and the
+    release job has not run in Actions. Needs a record in spec/evidence/REQ-DEP-009/ before it claims more. The Pi needs
+    internet on first boot.
+  safety: Installs and starts the same listen-only services as REQ-DEP-008; it adds no vehicle-side behaviour.

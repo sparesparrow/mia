@@ -1,0 +1,14 @@
+[Unit]
+Description=MIA provisioning from the boot partition (WiFi, SSH key, user)
+DefaultDependencies=no
+After=boot-firmware.mount
+Requires=boot-firmware.mount
+Before=cloud-init-local.service NetworkManager.service
+ConditionPathExists=/boot/firmware/mia-provision.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mia-provision /boot/firmware/mia-provision.conf
+
+[Install]
+WantedBy=sysinit.target

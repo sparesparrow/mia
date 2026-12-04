@@ -269,10 +269,39 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  sd-image:
+    name: Raspberry Pi SD Image
+    runs-on: ubuntu-latest
+    needs: metadata
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.ref }}
+      - name: Install image tooling
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mtools e2fsprogs fdisk xz-utils
+      - name: Build the SD image (secret-free overlay on the pinned Raspberry Pi OS Lite)
+        env:
+          REF: ${{ needs.metadata.outputs.ref }}
+        run: |
+          set -euo pipefail
+          # The Pi clones this ref on first boot: a tag, or main when the run is not on a tag.
+          case "$REF" in v[0-9]*) pin="$REF" ;; *) pin=main ;; esac
+          tools/image/build-sd-image.sh "$pin" dist
+          # the artifact is named after the release version, not the pin
+          if [ "$pin" = main ]; then mv dist/mia-rpi-sd-main.img.xz "dist/mia-rpi-sd-${{ needs.metadata.outputs.version }}.img.xz"; fi
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mia-rpi-sd-image
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
   publish:
     name: Publish Release
     runs-on: ubuntu-latest
-    needs: [metadata, android, cpp, esp32, backend]
+    needs: [metadata, android, cpp, esp32, backend, sd-image]
     permissions:
       contents: write
     steps:
@@ -300,6 +329,9 @@ jobs:
                 ;;
               mia-android-apk)
                 cp -v "$dir"*.apk release/
+                ;;
+              mia-rpi-sd-image)
+                cp -v "$dir"*.img.xz release/
                 ;;
               device-apks)
                 # Kept as a workflow artifact for phone_ci.sh; only installable app APKs go in release assets.

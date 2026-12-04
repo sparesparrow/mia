@@ -23,6 +23,23 @@ provided with `SSH_KEY` and `RPI_PORT`. The remote user must be able to run
 `sudo`. The wrapper deploys the current local tree as-is, so commit or otherwise
 review the tree before using it on a production vehicle.
 
+## SD card image (release asset)
+
+Each release carries `mia-rpi-sd-<version>.img.xz`: Raspberry Pi OS Lite (arm64, Debian 13) with MIA's first-boot
+installer on it. It holds no credentials. `tools/image/build-sd-image.sh` builds it in the `sd-image` job of
+`release.yml` and fails when the overlay or the files it adds contain a key, password or API key (REQ-DEP-009).
+
+1. Flash it to the card (Raspberry Pi Imager "Use custom", or `xz -dc ... | sudo dd of=/dev/sdX bs=4M`). Do not use
+   Imager's OS customisation: it replaces the image's `user-data`.
+2. On the card's boot partition, copy `mia-provision.conf.example` to `mia-provision.conf` and fill in
+   `SSH_AUTHORIZED_KEY` or `PASSWORD_HASH`, plus `WIFI_SSID` and `WIFI_PSK` if the Pi has no Ethernet.
+3. Boot the Pi with internet access. `mia-provision` moves those values into root-only files and deletes the file,
+   then `mia-firstboot` installs the release the image names in `/var/lib/mia-setup/SOURCE`. It makes the API key and
+   session secret on the Pi (`/etc/mia/environment`, root-readable). Follow it with `journalctl -u mia-firstboot`.
+
+Tailscale is installed only when a `tailscale.key` is placed in `/var/lib/mia-setup/`. The image has not been booted on
+a Pi yet; see `not_proven` on REQ-DEP-009.
+
 ## Layout on the Pi
 
 | Path | What it is |

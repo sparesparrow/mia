@@ -1,0 +1,12 @@
+# Copy this file to mia-provision.conf on the boot partition (the FAT volume that
+# shows up when you plug the flashed card into a computer), fill it in and boot the Pi.
+# The Pi reads it once, moves the values into root-only files and deletes it.
+# Set SSH_AUTHORIZED_KEY or PASSWORD_HASH (or both); otherwise there is no login.
+SSH_AUTHORIZED_KEY=
+# Crypt hash, e.g.: openssl passwd -6
+PASSWORD_HASH=
+# The Pi needs internet on first boot (Ethernet works without these).
+WIFI_SSID=
+WIFI_PSK=
+WIFI_COUNTRY=CZ
+TIMEZONE=Europe/Prague
